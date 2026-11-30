@@ -7,12 +7,33 @@ import SimpleBot from "../bot/SimpleBot";
 import { createBotUser } from "../bot/BotUser";
 import { seatBots, BotClass } from "../bot/seatBots";
 import ActionGameState from "../../common/ingame-game-state/action-game-state/ActionGameState";
+import { GameSettings } from "../../common/GameSettings";
+import PlayerMusteringGameState, { PlayerMusteringType } from "../../common/ingame-game-state/westeros-game-state/mustering-game-state/player-mustering-game-state/PlayerMusteringGameState";
 import GameEndedGameState from "../../common/ingame-game-state/game-ended-game-state/GameEndedGameState";
 
 export interface RunHeadlessGameOptions {
   bots?: BotClass[];
   maxSteps?: number;
+  /** Overrides on top of BASE_GAME_SETTINGS (e.g. to test with expansions). */
+  settings?: Partial<GameSettings>;
 }
+
+/**
+ * Vanilla 6-player base game. GameSettings' own defaults are the Mother of
+ * Dragons ones (vassals, Iron Bank, sea orders, gifting); the lobby switches
+ * them off when a player picks the base game, but setting setupId directly
+ * does not, so do it explicitly here.
+ */
+export const BASE_GAME_SETTINGS: Readonly<Partial<GameSettings>> = Object.freeze({
+  setupId: "base-game",
+  playerCount: 6,
+  pbem: true,
+  onlyLive: false,
+  vassals: false,
+  ironBank: false,
+  seaOrderTokens: false,
+  allowGiftingPowerTokens: false,
+});
 
 export interface HouseResult {
   houseId: string;
@@ -29,6 +50,10 @@ export interface HouseResult {
   units: number;          // units on the board at game end
   ships: number;
   ordersPlaced: Record<string, number>; // order category -> count over the game
+  ordersByKind: Record<string, number>; // "<land|sea|port>:<category>[*]" -> count (* = starred)
+  raidsWithoutTarget: number;  // Raid orders with nothing they could raid when revealed
+  starCpMusters: number;       // starred Consolidate Power orders resolved as mustering
+  siegeMustered: [number, number, number]; // siege engines mustered in rounds 1-3, 4-6, 7-10
 }
 
 export interface HeadlessGameResult {
@@ -51,10 +76,7 @@ export function runHeadlessGame(options: RunHeadlessGameOptions = {}): HeadlessG
   const ownerId = "owner-proxy";
   const entireGame = new EntireGame(v4(), ownerId, "Headless Self-Play");
   entireGame.publicChatRoomId = "unused";
-  entireGame.gameSettings.pbem = true;
-  entireGame.gameSettings.onlyLive = false;
-  entireGame.gameSettings.playerCount = 6;
-  entireGame.gameSettings.setupId = "base-game";
+  Object.assign(entireGame.gameSettings, BASE_GAME_SETTINGS, options.settings ?? {});
 
   entireGame.firstStart();
 
@@ -74,17 +96,38 @@ export function runHeadlessGame(options: RunHeadlessGameOptions = {}): HeadlessG
   // Order mix per house: sampled once per round when orders are revealed.
   const ordersPlaced = new Map<string, Record<string, number>>();
   let countedTurn = -1;
+  const ordersByKind = new Map<string, Record<string, number>>();
+  const raidsWithoutTarget = new Map<string, number>();
+  const starCpMusters = new Map<string, number>();
+  const bump = (m: Map<string, Record<string, number>>, house: string, key: string) => {
+    const rec = m.get(house) ?? {};
+    rec[key] = (rec[key] ?? 0) + 1;
+    m.set(house, rec);
+  };
   const countOrders = () => {
     const ig = entireGame.ingameGameState;
     if (!ig || ig.game.turn === countedTurn || !entireGame.hasChildGameState(ActionGameState)) return;
     countedTurn = ig.game.turn;
-    for (const [region, order] of entireGame.getChildGameState<ActionGameState>(ActionGameState).ordersOnBoard.entries) {
+    const board = entireGame.getChildGameState<ActionGameState>(ActionGameState).ordersOnBoard;
+    for (const [region, order] of board.entries) {
       const owner = region.getController();
       if (!owner) continue;
-      const rec = ordersPlaced.get(owner.id) ?? {};
       const cat = order.type.constructor.name.replace("OrderType", "");
-      rec[cat] = (rec[cat] ?? 0) + 1;
-      ordersPlaced.set(owner.id, rec);
+      bump(ordersPlaced, owner.id, cat);
+      bump(ordersByKind, owner.id, `${region.type.id}:${cat}${order.type.starred ? "*" : ""}`);
+      if (cat === "Raid") {
+        // Same reach rule as ResolveSingleRaidOrderGameState.getRaidableRegions.
+        const canHit = ig.world.getNeighbouringRegions(region).some((n) =>
+          n.getController() !== owner && board.has(n) &&
+          (n.type.kind === region.type.kind || region.type.canAdditionalyRaid === n.type.kind));
+        if (!canHit) raidsWithoutTarget.set(owner.id, (raidsWithoutTarget.get(owner.id) ?? 0) + 1);
+      }
+    }
+  };
+  const countStarCpMuster = () => {
+    const leaf: any = entireGame.leafState;
+    if (leaf instanceof PlayerMusteringGameState && leaf.type === PlayerMusteringType.STARRED_CONSOLIDATE_POWER) {
+      starCpMusters.set(leaf.house.id, (starCpMusters.get(leaf.house.id) ?? 0) + 1);
     }
   };
 
@@ -93,6 +136,7 @@ export function runHeadlessGame(options: RunHeadlessGameOptions = {}): HeadlessG
   let stallReason: string | null = null;
   while (!entireGame.ingameGameState?.isEndedOrCancelled && steps < maxSteps) {
     const before = serverMessages;
+    countStarCpMuster();
     if (!manager.step(entireGame)) {
       stallReason = "no-bot-could-act";
       break;
@@ -131,10 +175,20 @@ export function runHeadlessGame(options: RunHeadlessGameOptions = {}): HeadlessG
     if (!stats.has(id)) stats.set(id, { attacks: 0, attacksWon: 0, defenses: 0, defensesHeld: 0 });
     return stats.get(id)!;
   };
+  const siege = new Map<string, [number, number, number]>();
+  let logTurn = 0;
   let pendingAttack: { attacker: string; defender: string | null } | null = null;
   for (const log of ingame?.gameLogManager.logs ?? []) {
     const d: any = log.data;
-    if (d.type === "attack") pendingAttack = { attacker: d.attacker, defender: d.attacked };
+    if (d.type === "turn-begin") logTurn = d.turn;
+    else if (d.type === "player-mustered") {
+      const n = _.sum((d.musterings as [string, { to: string }[]][]).map(([, ms]) => ms.filter((m) => m.to === "siege-engine").length));
+      if (n > 0) {
+        const rec = siege.get(d.house) ?? [0, 0, 0];
+        rec[logTurn <= 3 ? 0 : logTurn <= 6 ? 1 : 2] += n;
+        siege.set(d.house, rec);
+      }
+    } else if (d.type === "attack") pendingAttack = { attacker: d.attacker, defender: d.attacked };
     else if (d.type === "combat-result" && pendingAttack) {
       const a = statOf(pendingAttack.attacker);
       a.attacks++;
@@ -163,6 +217,10 @@ export function runHeadlessGame(options: RunHeadlessGameOptions = {}): HeadlessG
           units: units.length,
           ships: units.filter((u) => u.type.id === "ship").length,
           ordersPlaced: ordersPlaced.get(h.id) ?? {},
+          ordersByKind: ordersByKind.get(h.id) ?? {},
+          raidsWithoutTarget: raidsWithoutTarget.get(h.id) ?? 0,
+          starCpMusters: starCpMusters.get(h.id) ?? 0,
+          siegeMustered: siege.get(h.id) ?? [0, 0, 0],
         };
       })
     : [];

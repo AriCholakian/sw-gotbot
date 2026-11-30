@@ -1,12 +1,18 @@
 // src/server/bot/SmartBot.ts
 //
-// SmartBot v2.0: rule-based heuristic bot, the fixed baseline for RL /
-// self-play bots to be measured against.
+// SmartBot: rule-based heuristic bot, the baseline for RL / self-play bots to
+// be measured against. The themed variants in smartBotVariants.ts share this
+// engine.
 //
-// FROZEN at v2.0. Results reported against "SmartBot" assume this exact
-// behaviour, and the themed variants in smartBotVariants.ts share this engine.
-// To change behaviour, copy this file to a new version (SmartBotV3.ts) rather
-// than editing it in place.
+// Versioning: SMARTBOT_VERSION names the behaviour in this file, and each
+// released version gets a git tag (smartbot-vX.Y). The previous release is
+// kept as a frozen standalone copy (SmartBotV2_0.ts) to measure against.
+//
+// v2.1 (naval + orders): covered home seas hold ships on Support; front seas
+// Raid/Support/attack only with confidence; ports only Support or March; no
+// ineffective orders (sea Consolidate Power, Raids with nothing to raid) unless
+// forced; starred Consolidate Power in raid-safe castles, used to muster;
+// siege engines are a mid/late-game buy.
 //
 // Design rules:
 //   * Only uses information a human player at the table would have: the board,
@@ -17,7 +23,6 @@
 //   * Decisions are greedy one-ply scores driven by SmartBotWeights. With
 //     temperature > 0 the main choices are sampled from a softmax over scores.
 //
-// Earlier versions are kept for comparison: SmartBotV1 (original greedy bot).
 import _ from "lodash";
 import EntireGame from "../../common/EntireGame";
 import BetterMap from "../../utils/BetterMap";
@@ -32,6 +37,7 @@ import ChooseHouseCardGameState from "../../common/ingame-game-state/action-game
 import DeclareSupportGameState from "../../common/ingame-game-state/action-game-state/resolve-march-order-game-state/combat-game-state/declare-support-game-state/DeclareSupportGameState";
 import UseValyrianSteelBladeGameState from "../../common/ingame-game-state/action-game-state/resolve-march-order-game-state/combat-game-state/use-valyrian-steel-blade-game-state/UseValyrianSteelBladeGameState";
 import ResolveRetreatGameState from "../../common/ingame-game-state/action-game-state/resolve-march-order-game-state/combat-game-state/post-combat-game-state/resolve-retreat-game-state/ResolveRetreatGameState";
+import ResolveSingleConsolidatePowerGameState from "../../common/ingame-game-state/action-game-state/resolve-consolidate-power-game-state/resolve-single-consolidate-power-game-state/ResolveSingleConsolidatePowerGameState";
 import ResolveSingleRaidOrderGameState from "../../common/ingame-game-state/action-game-state/resolve-raid-order-game-state/resolve-single-raid-order-game-state/ResolveSingleRaidOrderGameState";
 import SelectHouseCardGameState from "../../common/ingame-game-state/select-house-card-game-state/SelectHouseCardGameState";
 import SimpleChoiceGameState from "../../common/ingame-game-state/simple-choice-game-state/SimpleChoiceGameState";
@@ -45,6 +51,7 @@ import PlayerMusteringGameState from "../../common/ingame-game-state/westeros-ga
 import PlayerReconcileArmiesGameState from "../../common/ingame-game-state/westeros-game-state/reconcile-armies-game-state/player-reconcile-armies-game-state/PlayerReconcileArmiesGameState";
 import Region from "../../common/ingame-game-state/game-data-structure/Region";
 import Unit from "../../common/ingame-game-state/game-data-structure/Unit";
+import UnitType from "../../common/ingame-game-state/game-data-structure/UnitType";
 import World from "../../common/ingame-game-state/game-data-structure/World";
 import House from "../../common/ingame-game-state/game-data-structure/House";
 import Order from "../../common/ingame-game-state/game-data-structure/Order";
@@ -59,7 +66,7 @@ import DefenseOrderType from "../../common/ingame-game-state/game-data-structure
 import ConsolidatePowerOrderType from "../../common/ingame-game-state/game-data-structure/order-types/ConsolidatePowerOrderType";
 import RaidSupportOrderType from "../../common/ingame-game-state/game-data-structure/order-types/RaidSupportOrderType";
 
-export const SMARTBOT_VERSION = "2.0";
+export const SMARTBOT_VERSION = "2.1";
 
 /** Every tunable knob of the SmartBot engine. Variants override a subset. */
 export interface SmartBotWeights {
@@ -87,7 +94,11 @@ export interface SmartBotWeights {
     cpMult: number;
     raidBase: number;
     raidMult: number;
+    starMusterValue: number;     // per mustering point, for a starred CP in a raid-safe castle
+    coveredSupportBase: number;  // Support value of ships in a covered home sea
+    uselessOrderPenalty: number; // score for orders that can't do anything (placed last, if forced)
     // --- marching
+    navalAttackMargin: number; // extra margin required to attack enemy ships
     captureWeight: number;     // multiplier on taking empty regions
     positionalWeight: number;  // value of moving an idle army toward targets
     garrisonSafety: number;    // home garrison needed = threat * this
@@ -96,6 +107,8 @@ export interface SmartBotWeights {
     knightValue: number;
     footmanValue: number;
     siegeValue: number;        // only next to a castle we could attack
+    siegeEarlyMult: number;    // multiplier on siegeValue in rounds 1-3
+    siegeMidMult: number;      // multiplier on siegeValue in rounds 4-6
     shipValue: number;
     shipContestedValue: number;
     // --- bidding: share of current power tokens
@@ -107,7 +120,7 @@ export interface SmartBotWeights {
     temperature: number;       // 0 = deterministic argmax
 }
 
-export const SMARTBOT_V2_WEIGHTS: Readonly<SmartBotWeights> = Object.freeze({
+export const SMARTBOT_WEIGHTS: Readonly<SmartBotWeights> = Object.freeze({
     castle: 8,
     stronghold: 1,
     capitalBonus: 4,
@@ -129,6 +142,10 @@ export const SMARTBOT_V2_WEIGHTS: Readonly<SmartBotWeights> = Object.freeze({
     cpMult: 1,
     raidBase: 1.2,
     raidMult: 1,
+    starMusterValue: 1.6,
+    coveredSupportBase: 2.5,
+    uselessOrderPenalty: -4,
+    navalAttackMargin: 1,
     captureWeight: 1,
     positionalWeight: 0.8,
     garrisonSafety: 1,
@@ -136,6 +153,8 @@ export const SMARTBOT_V2_WEIGHTS: Readonly<SmartBotWeights> = Object.freeze({
     knightValue: 2.4,
     footmanValue: 1.3,
     siegeValue: 2.6,
+    siegeEarlyMult: 0.15,
+    siegeMidMult: 0.6,
     shipValue: 0.9,
     shipContestedValue: 1.6,
     bidShares: [0.25, 0.35, 0.6] as [number, number, number],
@@ -162,7 +181,7 @@ export class SmartBotBase extends SimpleBot {
 
     constructor(weights: Partial<SmartBotWeights> = {}) {
         super();
-        this.w = { ...SMARTBOT_V2_WEIGHTS, ...weights };
+        this.w = { ...SMARTBOT_WEIGHTS, ...weights };
     }
 
     // ---------------------------------------------------------------------
@@ -213,6 +232,47 @@ export class SmartBotBase extends SimpleBot {
         if (from.type === port && world.getAdjacentLandOfPort(from) === target) return false;
         if (target.type === sea && from.type === land) return false;
         return true;
+    }
+
+    /** Can a Raid order in `from` target `to`? Mirrors ResolveSingleRaidOrderGameState's kind rule. */
+    private raidKindAllows(from: Region, to: Region): boolean {
+        return to.type.kind === from.type.kind || from.type.canAdditionalyRaid === to.type.kind;
+    }
+
+    /** Adjacent enemy regions (with units, so they will hold orders) that a Raid in `r` could hit. */
+    private raidTargetsFrom(world: World, r: Region, house: House): Region[] {
+        return this.nbrs(world, r).filter((n) => {
+            if (n.units.size === 0) return false;
+            const c = n.getController();
+            return c !== null && c !== house && this.raidKindAllows(r, n);
+        });
+    }
+
+    /** Could an enemy order adjacent to `r` raid it? */
+    private raidExposed(world: World, r: Region, house: House): boolean {
+        return this.nbrs(world, r).some((n) => {
+            if (n.units.size === 0) return false;
+            const c = n.getController();
+            return c !== null && c !== house && this.raidKindAllows(n, r);
+        });
+    }
+
+    /** Enemy ship strength in seas/ports adjacent to `r`. */
+    private adjacentEnemyShips(world: World, r: Region, house: House): number {
+        return _.sum(this.nbrs(world, r)
+            .filter((n) => n.type !== land)
+            .map((n) => this.armyStrength(n.units.values.filter((u) => u.type === ship && u.allegiance !== house), false)));
+    }
+
+    /** A sea/port facing enemy ships next door. */
+    protected isFrontSea(world: World, r: Region, house: House): boolean {
+        return r.type !== land && this.adjacentEnemyShips(world, r, house) > 0;
+    }
+
+    /** A sea (not port) next to our land that no enemy ships border: a safe home bay. */
+    protected isCoveredSea(world: World, r: Region, house: House): boolean {
+        return r.type === sea && !this.isFrontSea(world, r, house)
+            && this.nbrs(world, r).some((n) => n.type === land && n.getController() === house);
     }
 
     /**
@@ -359,7 +419,9 @@ export class SmartBotBase extends SimpleBot {
         const ourCard = this.avgTopCard(house);
         const theirCard = defender ? this.avgCardStrength(defender) : 0;
         const margin = est.ours + ourCard - (est.theirs + theirCard);
-        if (margin < this.w.attackMargin) return -Infinity;
+        // Attacks on enemy ships need extra confidence: losing a fleet opens the coast.
+        const required = this.w.attackMargin + (target.type !== land ? this.w.navalAttackMargin : 0);
+        if (margin < required) return -Infinity;
         const pWin = sigmoid(1.2 * (margin + 0.5));
         let gain = this.regionValue(world, target, house) + (defender ? 1 : 0);
         if (defender && this.w.leaderHunt) {
@@ -419,12 +481,24 @@ export class SmartBotBase extends SimpleBot {
             this.lossRisk(world, r, house, this.armyStrength(r.units.values, false)) > 0.3
         );
 
+        // Per-region naval/raid context.
+        const isFront = new Map(regions.map((r) => [r, r.type !== land && this.isFrontSea(world, r, house)]));
+        const isCovered = new Map(regions.map((r) => [r, this.isCoveredSea(world, r, house)]));
+        const raidTargets = new Map(regions.map((r) => [r, this.raidTargetsFrom(world, r, house).length]));
+        const exposed = new Map(regions.map((r) => [r, this.raidExposed(world, r, house)]));
+
+        // Orders that can't do anything score `useless`: they are only placed
+        // when a region must take an order and nothing better is left.
+        const useless = w.uselessOrderPenalty;
+
         const scoreOf = (r: Region, o: Order): number => {
             const t = o.type;
             const plan = marchPlan.get(r)!;
             const rk = risk.get(r)!;
+            const isLand = r.type === land;
             if (t instanceof MarchOrderType) {
-                if (plan.value <= 0) return -1;
+                // A port's only alternative is Support: a March with no moves costs nothing there.
+                if (plan.value <= 0) return r.type === port ? 0.8 : isLand ? -1 : useless / 2; // ships with nowhere worth going stay put
                 // Marching out of an at-risk castle costs part of what's at stake.
                 const leaveCost = this.isCastle(r) ? 0.3 * rk * stake.get(r)! : 0;
                 return w.marchMult * plan.value - leaveCost + (plan.attack ? 1.5 * t.attackModifier : 0.1 * t.attackModifier);
@@ -435,25 +509,50 @@ export class SmartBotBase extends SimpleBot {
                 const defense = _.sum(atRiskCastles
                     .filter((c) => c !== r && this.nbrs(world, c).includes(r) && this.canSupportInto(world, r, c))
                     .map((c) => 0.4 * this.stakeOf(world, c, house) * this.lossRisk(world, c, house, this.armyStrength(c.units.values, false))));
-                const v = Math.max(offense, w.supportDefenseWeight * defense * (own.get(r)! + t.supportModifier > 0 ? 1 : 0.3));
+                let v = Math.max(offense, w.supportDefenseWeight * defense * (own.get(r)! + t.supportModifier > 0 ? 1 : 0.3));
+                if (isCovered.get(r)) {
+                    // Home bay: unraidable support for our coast and the neighbouring front.
+                    const coast = this.nbrs(world, r).filter((n) => n.type === land && n.getController() === house).length;
+                    const fronts = this.nbrs(world, r).filter((n) => n.type !== land && n.getController() === house && this.isFrontSea(world, n, house)).length;
+                    v = Math.max(v, w.coveredSupportBase + 0.3 * coast + 0.5 * fronts);
+                } else if (!isLand) {
+                    // Front sea / port: support the naval fight next door.
+                    const navalFight = isFront.get(r) || this.nbrs(world, r).some((n) =>
+                        n.type !== land && n.units.size > 0 && n.getController() === house && this.isFrontSea(world, n, house));
+                    // Ports must hold Support or March, so claim a token ahead of low-value uses.
+                    v = Math.max(v, navalFight ? 1.5 + own.get(r)! + t.supportModifier : r.type === port ? 1.2 : 0.4);
+                }
                 return v > 0 ? v : (this.threatTo(world, r, house) > 0 ? 0.3 : 0.05);
             }
+            // Ports only ever Support or March. When neither is left (starred ones beyond
+            // the King's Court limit, or a Westeros restriction), take the least useless one.
+            if (r.type === port) {
+                if (t instanceof RaidOrderType && raidTargets.get(r)! > 0) return useless / 2;
+                if (t instanceof DefenseOrderType && this.adjacentEnemyShips(world, r, house) > 0) return useless / 2 - 0.5;
+                return useless;
+            }
             if (t instanceof DefenseOrderType) {
-                if (rk === 0) return 0;
+                if (rk === 0) return isLand ? 0 : useless / 2;
                 const withOrder = this.lossRisk(world, r, house, own.get(r)! + t.defenseModifier);
-                return w.threatDefenseWeight * stake.get(r)! * (rk - withOrder + 0.25 * rk);
+                const v = w.threatDefenseWeight * stake.get(r)! * (rk - withOrder + 0.25 * rk);
+                return isLand ? v : Math.min(v, 1); // at sea, Raid/Support/attack come first
             }
             if (t instanceof ConsolidatePowerOrderType) {
-                if (r.type !== land) return 0.1;
-                return w.cpMult * (w.cpBase + r.crownIcons) * (1 - 0.5 * rk) + (t.starred ? 0.3 : 0);
+                if (!isLand) return useless; // does nothing at sea
+                let v = w.cpMult * (w.cpBase + r.crownIcons) * (1 - 0.5 * rk);
+                if (t.starred) {
+                    // Starred CP in a castle that can't be raided: we'll muster with it.
+                    v += this.isCastle(r) && !exposed.get(r) && rk < 0.5 ? w.starMusterValue * r.castleLevel : 0.3;
+                }
+                return exposed.get(r) ? 0.7 * v : v;
             }
             if (t instanceof RaidOrderType) {
-                const enemies = this.nbrs(world, r).filter((n) => {
-                    if (n.units.size === 0) return false;
-                    const c = n.getController();
-                    return c && c !== house && (r.type === land ? n.type === land : true);
-                }).length;
-                return enemies > 0 ? w.raidMult * (w.raidBase + 0.2 * enemies) + (t.starred ? 0.2 : 0) : 0;
+                const n = raidTargets.get(r)!;
+                if (n === 0) return useless; // nothing in reach to raid
+                let v = w.raidMult * (w.raidBase + 0.2 * n) + (t.starred ? 0.2 : 0);
+                if (isFront.get(r)) v += 0.5;
+                if (isCovered.get(r)) v *= 0.5; // home bays support instead
+                return v;
             }
             return 0;
         };
@@ -489,13 +588,24 @@ export class SmartBotBase extends SimpleBot {
         } catch {
             return best;
         }
+        const naval = r.type !== land;
+        // A covered home bay keeps at least one ship, so a lone ship there doesn't march.
+        if (naval && units.length < 2 && this.isCoveredSea(world, r, house)) return best;
         for (const t of reachable) {
             const c = t.getController();
-            if (c === house) continue;
+            if (c === house) {
+                // Ships may reinforce one of our front seas (e.g. out of a port).
+                if (naval && t.type === sea && t.units.size > 0 && this.isFrontSea(world, t, house) && !this.isFrontSea(world, r, house)) {
+                    if (1 > best.value) best = { value: 1, target: t, attack: false };
+                }
+                continue;
+            }
             const isAttack = c !== null ? t.units.size > 0 || t.garrison > 0 : t.garrison > 0;
-            const value = isAttack
+            let value = isAttack
                 ? this.attackValue(world, house, t, this.estimateAttack(world, house, r, t, units, null, 0.5), units)
                 : this.w.captureWeight * this.regionValue(world, t, house);
+            // Ships only take empty seas that border land (ours or castles): no open-sea wandering.
+            if (naval && !isAttack && t.type !== land && this.regionValue(world, t, house) <= this.w.seaValueMult * this.w.seaBase) value = 0;
             if (value > best.value) best = { value, target: t, attack: isAttack };
         }
         if (best.value <= 0 && units.some((u) => u.type !== ship) && this.threatTo(world, r, house) === 0) {
@@ -578,8 +688,13 @@ export class SmartBotBase extends SimpleBot {
         const stake = this.stakeOf(world, from, house);
         const homeRisk = (left: Unit[]) => this.lossRisk(world, from, house, this.armyStrength(left, false));
 
-        const garrison = this.garrisonFor(world, from, house, units);
+        let garrison = this.garrisonFor(world, from, house, units);
+        // A covered home bay always keeps at least one ship on station.
+        if (this.isCoveredSea(world, from, house) && garrison.length === 0) {
+            garrison = [_.maxBy(units, (u) => u.getCombatStrength(false))!];
+        }
         const mobile = units.filter((u) => !garrison.includes(u));
+        const naval = from.type !== land;
 
         // 1+2. Best attack, either with only the mobile units (home stays covered)
         //      or with everything (home exposed): compare net of home risk.
@@ -612,6 +727,8 @@ export class SmartBotBase extends SimpleBot {
             for (const u of _.sortBy(spare, (u) => u.getCombatStrength(false))) {
                 for (const t of state.getValidTargetRegions(from, moves, [u])) {
                     if (state.doesMoveTriggerAttack(t) || t.getController() === house) continue;
+                    // Ships only take empty seas that border land (ours or castles): no open-sea wandering.
+                    if (naval && t.type !== land && this.regionValue(world, t, house) <= this.w.seaValueMult * this.w.seaBase) continue;
                     const v = this.w.captureWeight * this.regionValue(world, t, house) - (this.threatTo(world, t, house) > 0 ? 0.5 : 0);
                     if (v > 0 && (!best || v > best.v)) best = { t, u, v };
                 }
@@ -623,7 +740,17 @@ export class SmartBotBase extends SimpleBot {
             spare = spare.filter((u) => u !== best!.u);
         }
 
-        // 4. Idle army: step toward the closest attractive region.
+        // 4a. Ships away from the action (ports, quiet seas) reinforce an adjacent front sea of ours.
+        if (naval && moves.length === 0 && spare.length > 0 && !this.isFrontSea(world, from, house)) {
+            const front = state.getValidTargetRegions(from, [], spare).find((t) =>
+                t.type === sea && t.getController() === house && t.units.size > 0 && this.isFrontSea(world, t, house));
+            if (front) {
+                moves.push([front, spare]);
+                value += 1;
+            }
+        }
+
+        // 4b. Idle land army: step toward the closest attractive region.
         if (moves.length === 0 && spare.length > 0 && !this.isCastle(from)) {
             const step = this.positionalStep(state, world, house, from, spare);
             if (step) {
@@ -634,15 +761,16 @@ export class SmartBotBase extends SimpleBot {
         return { value, moves };
     }
 
-    /** Move toward the nearest uncontrolled castle (or uncontrolled sea, for ships) without fighting. */
+    /** Move a land army toward the nearest uncontrolled castle without fighting. */
     private positionalStep(
         state: ResolveSingleMarchOrderGameState, world: World, house: House, from: Region, army: Unit[]
     ): { t: Region; v: number } | null {
         if (this.w.positionalWeight <= 0) return null;
         const kind = army[0].type.walksOn;
         if (!army.every((u) => u.type.walksOn === kind)) return null;
+        if (kind === RegionKind.SEA) return null; // ships hold stations; they don't drift toward open sea
         const goals = world.regions.values.filter((r) =>
-            r.type.kind === kind && r.getController() !== house && (kind === RegionKind.SEA || this.isCastle(r))
+            r.type.kind === kind && r.getController() !== house && this.isCastle(r)
         );
         if (goals.length === 0) return null;
         const nearest = (start: Region) => {
@@ -925,10 +1053,18 @@ export class SmartBotBase extends SimpleBot {
             if (to === knight) v = rule.from ? w.knightValue - w.footmanValue + 0.2 : w.knightValue;
             else if (to === footman) v = w.footmanValue;
             else if (to === siegeEngine) {
+                // A mid/late-game unit: only next to a castle we could attack, scaled by
+                // game phase, and at most 1 per 4 other land units.
+                const turn = ingame.game.turn;
+                const phase = turn <= 3 ? w.siegeEarlyMult : turn <= 6 ? w.siegeMidMult : 1;
                 const nearCastle = this.nbrs(world, target).some(
                     (n) => n.type === land && this.isCastle(n) && n.getController() !== house
                 );
-                v = nearCastle ? w.siegeValue : 0.2;
+                const ourLand = world.getUnitsOfHouse(house).filter((u) => u.type.walksOn === RegionKind.LAND);
+                const pending = _.flatten(musterings.values).filter((m: any) => m.to === siegeEngine).length;
+                const sieges = ourLand.filter((u) => u.type === siegeEngine).length + pending;
+                const tooMany = sieges >= 1 + Math.floor((ourLand.length - sieges) / 4);
+                v = nearCastle && !tooMany ? w.siegeValue * phase : 0.1;
             } else if (to === ship) {
                 const contested = target.units.values.some((u) => u.allegiance !== house) ||
                     this.nbrs(world, target).some((n) => n.type !== land && n.units.values.some((u) => u.allegiance !== house));
@@ -983,6 +1119,44 @@ export class SmartBotBase extends SimpleBot {
             ]);
         entireGame.onClientMessage(botUser, { type: "muster", units });
         return true;
+    }
+
+    /**
+     * Consolidate Power: a starred CP in a castle musters when a unit can
+     * actually be added there (upgrade, or a footman within supply and unit
+     * limits); otherwise CP orders take power tokens. Iron Bank / defense-muster
+     * orders fall back to SimpleBot's handling.
+     */
+    protected resolveSingleConsolidatePower(entireGame: EntireGame, botUser: User): boolean {
+        const ingame = entireGame.ingameGameState;
+        if (!ingame) return false;
+        const state = entireGame.getChildGameState<ResolveSingleConsolidatePowerGameState>(ResolveSingleConsolidatePowerGameState);
+        if (ingame.getControllerOfHouse(state.house) !== ingame.players.get(botUser)) return false;
+        const entries = state.parentGameState.getAvailableOrdersOfHouse(state.house).entries;
+        if (entries.length === 0) return false;
+
+        const muster = entries.find(([r, ot]) =>
+            ot instanceof ConsolidatePowerOrderType && ot.starred && r.castleLevel > 0 && this.canMusterIn(ingame, r, state.house));
+        if (muster) {
+            entireGame.onClientMessage(botUser, { type: "resolve-consolidate-power-choice", region: muster[0].id, musterUnits: true });
+            return true;
+        }
+        const cp = entries.find(([, ot]) => ot instanceof ConsolidatePowerOrderType);
+        if (cp) {
+            entireGame.onClientMessage(botUser, { type: "resolve-consolidate-power-choice", region: cp[0].id, gainPowerTokens: true });
+            return true;
+        }
+        return super.resolveSingleConsolidatePower(entireGame, botUser);
+    }
+
+    private canMusterIn(ingame: IngameGameState, r: Region, house: House): boolean {
+        const game = ingame.game;
+        if (r.units.values.some((u) => u.type === footman) && game.getAvailableUnitsOfType(house, knight) > 0) return true;
+        if (game.getAvailableUnitsOfType(house, footman) > 0) {
+            const added = new BetterMap<Region, UnitType[]>([[r, [footman]]]);
+            if (!game.hasTooMuchArmies(house, added)) return true;
+        }
+        return false;
     }
 
     /** Remove the least valuable units: weakest, away from castles and threats. */
@@ -1157,9 +1331,9 @@ export class SmartBotBase extends SimpleBot {
     }
 }
 
-/** SmartBot v2.0 with its default weights: the frozen baseline. */
+/** SmartBot with its default weights: the baseline (version SMARTBOT_VERSION). */
 export default class SmartBot extends SmartBotBase {
     constructor() {
-        super(SMARTBOT_V2_WEIGHTS);
+        super(SMARTBOT_WEIGHTS);
     }
 }

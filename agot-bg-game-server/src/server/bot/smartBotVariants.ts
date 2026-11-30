@@ -39,10 +39,10 @@ export const SMARTBOT_VARIANTS: VariantSpec[] = [
     },
     {
         name: "Admiral",
-        theme: "Naval: values seas highly, musters ships, fights for sea control.",
+        theme: "Naval: values seas highly, musters ships, attacks at sea on thinner margins.",
         weights: {
             seaValueMult: 3, seaPerCoast: 1, shipValue: 2.2, shipContestedValue: 3,
-            footmanValue: 1, knightValue: 1.8, temperature: 0.2,
+            footmanValue: 1, knightValue: 1.8, navalAttackMargin: 0, coveredSupportBase: 1.5, temperature: 0.2,
         },
     },
     {
@@ -72,17 +72,18 @@ export const SMARTBOT_VARIANTS: VariantSpec[] = [
     },
     {
         name: "Landgrabber",
-        theme: "Expansionist: spreads out over empty land, crowns and supply, footmen everywhere.",
+        theme: "Expansionist: spreads out over empty land, crowns and supply, footmen everywhere, early siege.",
         weights: {
             captureWeight: 2, landRegion: 3, crown: 2, barrel: 2, castle: 6,
-            positionalWeight: 1.2, footmanValue: 1.8, temperature: 0.2,
+            positionalWeight: 1.2, footmanValue: 1.8, siegeEarlyMult: 0.7, siegeMidMult: 0.9, temperature: 0.2,
         },
     },
     {
         name: "Besieger",
-        theme: "Castle rusher: castles above all, siege engines and knights.",
+        theme: "Castle rusher: castles above all, siege engines from the start, knights.",
         weights: {
-            castle: 14, siegeValue: 4, knightValue: 2.8, attackMargin: -0.5, landRegion: 0.5, temperature: 0.2,
+            castle: 14, siegeValue: 4, siegeEarlyMult: 0.9, siegeMidMult: 1, knightValue: 2.8, attackMargin: -0.5,
+            landRegion: 0.5, temperature: 0.2,
         },
     },
     {
@@ -106,3 +107,4 @@ export function makeVariantClass(spec: VariantSpec): BotClass {
 export const variantClasses: Record<string, BotClass> = Object.fromEntries(
     SMARTBOT_VARIANTS.map((v) => [v.name, makeVariantClass(v)])
 );
+

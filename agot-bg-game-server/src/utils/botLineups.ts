@@ -2,7 +2,7 @@ import _ from "lodash";
 import { BotClass } from "../server/bot/seatBots";
 import SimpleBot from "../server/bot/SimpleBot";
 import SmartBot from "../server/bot/SmartBot";
-import SmartBotV1 from "../server/bot/SmartBotV1";
+import SmartBotV2_0 from "../server/bot/SmartBotV2_0";
 import RandomBot from "../server/bot/RandomBot";
 import { variantClasses } from "../server/bot/smartBotVariants";
 
@@ -21,9 +21,13 @@ export const botLineups: Record<string, BotClass[]> = {
   allrandom: six(RandomBot),
   onerandom: oneAmong(RandomBot, SimpleBot),
   randomvssmart: oneAmong(RandomBot, SmartBot),
-  // Original greedy SmartBot, for before/after comparisons.
-  onesmartv1: oneAmong(SmartBotV1, SimpleBot),
-  onesmartvsv1: oneAmong(SmartBot, SmartBotV1),
+  // Current SmartBot vs the frozen v2.0 release, both directions.
+  onesmartvsv20: oneAmong(SmartBot, SmartBotV2_0),
+  onev20vssmart: oneAmong(SmartBotV2_0, SmartBot),
+  allv20: six(SmartBotV2_0),
+  // For watching: SmartBot v2.0 plus the five strongest variants vs SmartBot.
+  showcase: [SmartBot, variantClasses.Admiral, variantClasses.Courtier, variantClasses.Besieger,
+             variantClasses.Kingslayer, variantClasses.Castellan],
 };
 
 // ---------------------------------------------------------------------------
@@ -74,9 +78,10 @@ export function lineupSampler(name: string = "allsimple"): () => BotClass[] {
   if (name === "onesmartvspool") return () => [SmartBot, ...samplePoolLineup(5)];
   if (name === "allvariants") return () => _.sampleSize(Object.values(variantClasses), 6);
   const [kind, variant] = name.split(":");
-  if (variant && variantClasses[variant]) {
-    if (kind === "variant") return () => oneAmong(variantClasses[variant], SmartBot);
-    if (kind === "variantvssimple") return () => oneAmong(variantClasses[variant], SimpleBot);
+  const vcls = variant ? variantClasses[variant] : undefined;
+  if (vcls) {
+    if (kind === "variant") return () => oneAmong(vcls, SmartBot);
+    if (kind === "variantvssimple") return () => oneAmong(vcls, SimpleBot);
   }
   throw new Error(
     `Unknown bot lineup "${name}". Fixed: ${Object.keys(botLineups).join(", ")}; ` +

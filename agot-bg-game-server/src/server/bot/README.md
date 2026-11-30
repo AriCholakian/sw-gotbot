@@ -68,16 +68,47 @@ mustered per game phase). Win-rate
 intervals are 95% Wilson intervals; games that don't finish count as losses
 for the focus bot in threshold mode.
 
+Reproducibility: games can be seeded (`runHeadlessGame({ seed })`,
+`SEED_BASE=1000 scripts/eval-bots.sh ...`). The seed covers Math.random (bots,
+lodash) and crypto.randomBytes (the engine's deck shuffles and draws), so the
+same seed and bots replay the identical game.
+
 Safety nets in the runner: a game stops as stalled after 5 consecutive
 rejected actions (reported with the bot that was stuck), and each worker has a
 wall-clock limit (`SECONDS_PER_GAME`, default 60s/game).
+
+## Speed and behaviour-preserving changes
+
+Headless entry points import `headlessRuntime.ts` first. It installs the
+seedable RNG and redirects `mobx` to a no-op shim (the web client and live
+server keep real MobX; `HEADLESS_REAL_MOBX=1` restores it headless).
+`scripts/eval-bots.sh` compiles once (`yarn build-headless`) and runs plain
+node workers.
+
+| | per game (1 core) | laptop, 15 workers |
+|---|---|---|
+| before (ts-node, real MobX) | ~1.1 s | ~4 games/s |
+| now | ~80 ms (SmartBot/pool), ~55 ms (SimpleBot) | ~36 games/s |
+
+Before merging any engine or bot change that should not change behaviour, run
+the determinism check:
+
+```
+yarn build-headless
+node build/headless/src/server/headless/determinism.js check --in perf/determinism-baseline.json
+node build/headless/src/server/headless/bench.js allsmart 60     # speed
+```
+
+It replays 120 seeded games (allsmart, pool, allrandom) and compares
+fingerprints of the full game log, final board, winner and step count. After
+an intended behaviour change, re-record the baseline with `record`.
 
 ## Watching a bot game in the web UI
 
 Bots finish a game in seconds, so play it headlessly and review the replay:
 
 ```
-npx ts-node -T src/server/headless/exportGame.ts --lineup showcase --candidates 10
+yarn build-headless && node build/headless/src/server/headless/exportGame.js --lineup showcase --candidates 10
 NODE_ENV=development npx ts-node -T src/server/server.ts           # NOT `yarn run-server`: it deletes the saved game
 NODE_OPTIONS=--openssl-legacy-provider yarn run run-client          # second terminal; the flag is needed on Node >= 17
 ```

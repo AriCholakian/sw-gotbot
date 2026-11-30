@@ -1,0 +1,252 @@
+"""PPO training for the AGoT bot, from scratch (no imitation), with a curriculum.
+
+    env -u CUDA_VISIBLE_DEVICES .venv/bin/python train.py --run runs/first --device cuda
+
+Every agent seat in every env is played by the current policy (shared
+parameters, house-conditioned observations). Each curriculum stage is a mix of
+env processes: self-play processes (all 6 seats agents) give most of the data;
+processes with one agent seat against fixed bot lineups give data and the
+win-rate measurement that gates the next stage.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import math
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from agot_rl.envclient import ProcSpec, VecEnv
+from agot_rl.models import AgotPolicy, masked_logits, param_count
+from agot_rl.rollout import RolloutStore
+
+
+@dataclass
+class Stage:
+    name: str
+    procs: list[ProcSpec]
+    gate_opponents: str | None = None  # lineup whose 1-agent win rate gates promotion
+    gate_win_rate: float = 1.0
+    gate_episodes: int = 200
+    shaping: float = 0.1               # castle-count reward shaping in this stage
+
+
+# From scratch: winnable opponents first, then the heuristic pool. Self-play
+# processes (agents=6) provide most samples throughout.
+STAGES = [
+    Stage("1-basics", [ProcSpec(4, agents=6), ProcSpec(4, agents=1, opponents="allrandom"),
+                       ProcSpec(4, agents=1, opponents="allsimple")],
+          gate_opponents="allsimple", gate_win_rate=0.5),
+    # Most data vs the heuristic pool (2 agent seats per game for more samples per
+    # game); 1-agent processes are the clean win-rate measurement.
+    Stage("2-variants", [ProcSpec(3, agents=6), ProcSpec(1, agents=1, opponents="allsimple"),
+                         ProcSpec(3, agents=1, opponents="pool"), ProcSpec(5, agents=2, opponents="pool")],
+          gate_opponents="pool", gate_win_rate=0.35),
+    Stage("3-smartbot", [ProcSpec(5, agents=6), ProcSpec(4, agents=1, opponents="pool"),
+                         ProcSpec(3, agents=1, opponents="allsmart")],
+          gate_opponents="allsmart", gate_win_rate=1.01, shaping=0.0),  # final stage: no promotion
+]
+
+
+@dataclass
+class Config:
+    run: str = "runs/default"
+    device: str = "cuda"
+    seed: int = 1
+    envs_per_proc: int = 24
+    rollout_steps: int = 64           # lock-step env steps per rollout
+    epochs: int = 3
+    minibatch: int = 1024
+    amp: bool = True                  # fp16 autocast on CUDA (the laptop 3050 has ~3.7 GB)
+    lr: float = 2.5e-4
+    gamma: float = 0.999              # per decision (~250 decisions per seat per game)
+    lam: float = 0.95
+    clip: float = 0.2
+    vf_coef: float = 0.5
+    ent_coef: float = 0.01
+    max_grad_norm: float = 0.5
+    d_model: int = 128
+    layers: int = 3
+    total_hours: float = 1.0
+    start_stage: int = 0
+    checkpoint_every: int = 20        # updates
+    snapshot_minutes: float = 30.0    # keep a numbered checkpoint this often (progress curve)
+    stop_at: str = ""                 # optional wall-clock stop time "HH:MM" (overrides total_hours if earlier)
+    resume: str = ""
+
+
+def build_env(cfg: Config, stage: Stage, seed: int) -> VecEnv:
+    specs = [ProcSpec(p.count, envs=cfg.envs_per_proc, agents=p.agents, opponents=p.opponents, shaping=stage.shaping)
+             for p in stage.procs]
+    return VecEnv(specs=specs, seed=seed)
+
+
+def wilson_lower(k: int, n: int, z: float = 1.96) -> float:
+    if n == 0:
+        return 0.0
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return c - h
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    for f, v in asdict(Config()).items():
+        ap.add_argument(f"--{f.replace('_', '-')}", type=type(v), default=v)
+    cfg = Config(**{k.replace("-", "_"): v for k, v in vars(ap.parse_args()).items()})
+
+    run = Path(cfg.run)
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "config.json").write_text(json.dumps(asdict(cfg), indent=1))
+    log = (run / "log.jsonl").open("a")
+    torch.manual_seed(cfg.seed)
+    device = torch.device(cfg.device)
+
+    stage_i = cfg.start_stage
+    env = build_env(cfg, STAGES[stage_i], cfg.seed)
+    off = env.spec["offsets"]
+    model = AgotPolicy(env.obs_dim, env.act_dim, region_offset=off["region"], d=cfg.d_model, layers=cfg.layers).to(device)
+    opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, eps=1e-5)
+    use_amp = cfg.amp and device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    update = 0
+    if cfg.resume:
+        ck = torch.load(cfg.resume, map_location=device)
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["opt"])
+        update, stage_i = ck["update"], ck.get("stage", stage_i)
+    print(f"model {param_count(model)/1e6:.2f}M params, {env.n} envs, stage {STAGES[stage_i].name}", flush=True)
+
+    store = RolloutStore(cfg.gamma, cfg.lam)
+    # Recent 1-agent episode outcomes per opponent lineup: deque of (won, agent_house)
+    results: dict[str, collections.deque] = collections.defaultdict(lambda: collections.deque(maxlen=STAGES[stage_i].gate_episodes))
+    batch = env.reset()
+    t_start = time.time()
+    decisions_total = 0
+
+    def save(tag: str) -> None:
+        torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "update": update, "stage": stage_i,
+                    "arch": {"obs_dim": env.obs_dim, "act_dim": env.act_dim, "region_offset": off["region"],
+                             "d": cfg.d_model, "layers": cfg.layers}}, run / f"{tag}.pt")
+
+    deadline = t_start + cfg.total_hours * 3600
+    if cfg.stop_at:
+        hh, mm = map(int, cfg.stop_at.split(":"))
+        lt = time.localtime()
+        stop = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
+        if stop <= time.time():
+            stop += 24 * 3600
+        deadline = min(deadline, stop)
+    last_snapshot = time.time()
+
+    while time.time() < deadline:
+        # ---------------- collect
+        model.eval()
+        t0 = time.time()
+        for _ in range(cfg.rollout_steps):
+            with torch.inference_mode():
+                obs_t = torch.from_numpy(batch.obs).to(device)
+                mask_t = torch.from_numpy(batch.masks).to(device)
+                with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
+                    logits, values = model(obs_t)
+                logits, values = logits.float(), values.float()
+                dist = torch.distributions.Categorical(logits=masked_logits(logits, mask_t))
+                actions = dist.sample()
+                logps = dist.log_prob(actions)
+            a_np, lp_np, v_np = actions.cpu().numpy(), logps.cpu().numpy(), values.float().cpu().numpy()
+            obs16 = batch.obs.astype(np.float16)
+            for i in range(env.n):
+                store.add_decision(i, batch.houses[i], obs16[i], batch.masks[i], int(a_np[i]), float(lp_np[i]), float(v_np[i]))
+            batch = env.step(a_np)
+            decisions_total += env.n
+            for i in range(env.n):
+                store.apply_events(i, batch.events[i])
+                ep = batch.episodes[i]
+                spec = env.env_spec[i]
+                if ep and spec.agents == 1 and not ep["truncated"]:
+                    results[spec.opponents].append((ep["winner"] in ep["agentHouses"], ep["agentHouses"][0]))
+        collect_s = time.time() - t0
+
+        # ---------------- update
+        data = store.build_batch()
+        if data is None:
+            continue
+        model.train()
+        t1 = time.time()
+        n = len(data["action"])
+        tensors = {k: torch.from_numpy(v).to(device) for k, v in data.items()}  # obs stays float16
+        stats = collections.defaultdict(list)
+        for _ in range(cfg.epochs):
+            perm = torch.randperm(n, device=device)
+            for s in range(0, n, cfg.minibatch):
+                idx = perm[s:s + cfg.minibatch]
+                with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
+                    logits, values = model(tensors["obs"][idx].float())
+                logits, values = logits.float(), values.float()
+                dist = torch.distributions.Categorical(logits=masked_logits(logits, tensors["mask"][idx]))
+                logp = dist.log_prob(tensors["action"][idx])
+                adv = tensors["adv"][idx]
+                adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+                ratio = torch.exp(logp - tensors["logp"][idx])
+                pg = -torch.min(ratio * adv, torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * adv).mean()
+                vloss = F.mse_loss(values, tensors["ret"][idx])
+                ent = dist.entropy().mean()
+                loss = pg + cfg.vf_coef * vloss - cfg.ent_coef * ent
+                opt.zero_grad(set_to_none=True)
+                scaler.scale(loss).backward()
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                scaler.step(opt)
+                scaler.update()
+                with torch.no_grad():
+                    stats["pg"].append(pg.item()); stats["v"].append(vloss.item()); stats["ent"].append(ent.item())
+                    stats["kl"].append((tensors["logp"][idx] - logp).mean().item())
+                    stats["clipfrac"].append(((ratio - 1).abs() > cfg.clip).float().mean().item())
+        update += 1
+        update_s = time.time() - t1
+
+        # ---------------- log, gate, checkpoint
+        stage = STAGES[stage_i]
+        win = {opp: (sum(w for w, _ in d), len(d)) for opp, d in results.items()}
+        entry = {"update": update, "stage": stage.name, "hours": round((time.time() - t_start) / 3600, 3),
+                 "decisions": decisions_total, "batch": n, "dps": round(cfg.rollout_steps * env.n / collect_s),
+                 "collect_s": round(collect_s, 1), "update_s": round(update_s, 1),
+                 **{k: round(float(np.mean(v)), 4) for k, v in stats.items()},
+                 "win": {opp: f"{k}/{m}" for opp, (k, m) in win.items()}}
+        log.write(json.dumps(entry) + "\n"); log.flush()
+        if update % 5 == 0 or update == 1:
+            print(json.dumps(entry), flush=True)
+        if update % cfg.checkpoint_every == 0:
+            save("latest")
+        if time.time() - last_snapshot >= cfg.snapshot_minutes * 60:
+            save(f"snap-{time.strftime('%H%M')}-u{update:05d}")
+            last_snapshot = time.time()
+
+        gate = stage.gate_opponents
+        if gate and gate in win:
+            k, m = win[gate]
+            if m >= stage.gate_episodes and wilson_lower(k, m) >= stage.gate_win_rate and stage_i + 1 < len(STAGES):
+                save(f"stage-{stage.name}-done")
+                stage_i += 1
+                print(f"== promoted to stage {STAGES[stage_i].name} after {update} updates "
+                      f"({k}/{m} wins vs {gate})", flush=True)
+                env.close()
+                env = build_env(cfg, STAGES[stage_i], cfg.seed + update)
+                store = RolloutStore(cfg.gamma, cfg.lam)
+                results = collections.defaultdict(lambda: collections.deque(maxlen=STAGES[stage_i].gate_episodes))
+                batch = env.reset()
+
+    save("latest")
+    env.close()
+
+
+if __name__ == "__main__":
+    main()

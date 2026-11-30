@@ -76,12 +76,35 @@ class EnvProcess:
         self.proc.wait(timeout=10)
 
 
+@dataclass
+class ProcSpec:
+    """A group of identical env processes."""
+    count: int
+    envs: int = 24
+    agents: int = 6
+    opponents: str = "pool"
+    shaping: float = 0.1
+
+
 class VecEnv:
-    def __init__(self, processes: int, envs_per_process: int, **kw):
-        base_seed = kw.pop("seed", 1)
-        self.procs = [EnvProcess(envs=envs_per_process, seed=base_seed + 1000 * i, **kw) for i in range(processes)]
+    """Several env processes, possibly with different configs (specs), stepped together."""
+
+    def __init__(self, processes: int = 0, envs_per_process: int = 16, specs: list[ProcSpec] | None = None, seed: int = 1, **kw):
+        if specs is None:
+            specs = [ProcSpec(count=processes, envs=envs_per_process, **kw)]
+        self.procs: list[EnvProcess] = []
+        self.proc_spec: list[ProcSpec] = []
+        for spec in specs:
+            for _ in range(spec.count):
+                i = len(self.procs)
+                self.procs.append(EnvProcess(envs=spec.envs, agents=spec.agents, opponents=spec.opponents,
+                                             seed=seed + 1000 * i, shaping=spec.shaping))
+                self.proc_spec.append(spec)
         self.obs_dim, self.act_dim = self.procs[0].obs_dim, self.procs[0].act_dim
-        self.n = processes * envs_per_process
+        self.spec = self.procs[0].spec
+        self.n = sum(p.n for p in self.procs)
+        # Which spec each env index belongs to (for per-opponent statistics).
+        self.env_spec: list[ProcSpec] = [s for p, s in zip(self.procs, self.proc_spec) for _ in range(p.n)]
 
     def _collect(self) -> Batch:
         parts = [p.receive() for p in self.procs]

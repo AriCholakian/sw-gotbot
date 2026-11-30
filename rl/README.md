@@ -47,3 +47,26 @@ The loop is lock-step: each round trip waits for the slowest env process
 (~25 ms stepping + ~9 ms encoding per 32 games under full CPU load), which
 is why it reaches about half the env-only ceiling. Asynchronous collection is
 the next throughput lever.
+
+## Training (PPO from scratch)
+
+```
+env -u CUDA_VISIBLE_DEVICES .venv/bin/python train.py --run runs/first --device cuda --total-hours 8
+env -u CUDA_VISIBLE_DEVICES .venv/bin/python evaluate.py runs/first/latest.pt --opponents allsmart --games 300
+```
+
+- One shared policy (`AgotPolicy`: transformer over region tokens; region
+  action slots read off each region's token) plays every agent seat.
+- No imitation: random init. Curriculum stages in `train.py` (`STAGES`):
+  1. self-play + 1 agent vs RandomBots / SimpleBots, promoted when the 95% lower
+     bound of the win rate vs 5 SimpleBots reaches 50%;
+  2. self-play + 1 agent vs the heuristic pool, promoted at 35% vs the pool;
+  3. self-play + pool + SmartBot, castle shaping off.
+- Reward: +1 win, plus castle-count shaping (0.1 per castle) in stages 1-2.
+- `rollout.py`: per-seat trajectories (rewards go to that seat's previous
+  decision), GAE with bootstrap from the seat's next decision; unfinished
+  trajectories carry over between rollouts.
+- Logs: `runs/<name>/log.jsonl` (losses, entropy, KL, decisions/s, recent
+  win counts per opponent lineup). Checkpoints: `latest.pt` every 20 updates
+  and `stage-<name>-done.pt` at each promotion. `--resume` continues a run.
+- On the laptop 3050 (~3.7 GB usable): fp16 autocast, minibatch 1024.

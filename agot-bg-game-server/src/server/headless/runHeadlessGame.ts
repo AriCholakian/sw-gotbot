@@ -1,4 +1,5 @@
 // src/server/headless/runHeadlessGame.ts
+import { withSeed } from "./seededRandom";
 import { v4 } from "uuid";
 import _ from "lodash";
 import EntireGame from "../../common/EntireGame";
@@ -16,6 +17,9 @@ export interface RunHeadlessGameOptions {
   maxSteps?: number;
   /** Overrides on top of BASE_GAME_SETTINGS (e.g. to test with expansions). */
   settings?: Partial<GameSettings>;
+  /** Seed for Math.random (decks, shuffles, bot randomness): same seed + bots = same game.
+   *  Requires seededRandom to be imported first by the entry point. */
+  seed?: number;
 }
 
 /**
@@ -69,6 +73,10 @@ export interface HeadlessGameResult {
 }
 
 export function runHeadlessGame(options: RunHeadlessGameOptions = {}): HeadlessGameResult {
+  return withSeed(options.seed, () => runGame(options));
+}
+
+function runGame(options: RunHeadlessGameOptions): HeadlessGameResult {
   const bots =
     options.bots ?? [SimpleBot, SimpleBot, SimpleBot, SimpleBot, SimpleBot, SimpleBot];
   const maxSteps = options.maxSteps ?? 20000;

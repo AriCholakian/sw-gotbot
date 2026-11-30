@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "build/headless",
+    "rootDir": ".",
+    "sourceMap": false,
+    "incremental": true,
+    "tsBuildInfoFile": "build/headless/.tsbuildinfo"
+  },
+  "include": ["src/server/headless/**/*.ts", "src/server/bot/**/*.ts", "src/utils/assets-modules.ts"]
+}

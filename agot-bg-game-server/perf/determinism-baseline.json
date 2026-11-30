@@ -1,0 +1,1082 @@
+[
+ {
+  "lineup": "allsmart",
+  "seed": 0,
+  "hash": "0767e441d716e855584bc478ad8c497ff77d044b",
+  "winner": "greyjoy",
+  "turn": 7,
+  "steps": 258,
+  "ms": 1182
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 1,
+  "hash": "e8d5b161873dac4f1c34f7f26f1822ab6cc841f4",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 420,
+  "ms": 1814
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 2,
+  "hash": "c15cad642d752da6ed32a7482316ab4ae37cb592",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 372,
+  "ms": 1415
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 3,
+  "hash": "6a800451fa69587ecfff0caf0f58eab4a4204176",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 373,
+  "ms": 1337
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 4,
+  "hash": "b3f623fb4f2fcb6fea6486a8cf974b045f03f52b",
+  "winner": "greyjoy",
+  "turn": 7,
+  "steps": 287,
+  "ms": 1067
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 5,
+  "hash": "c4699f486e7f72f21a60a0dcb7aeeca83718921c",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 369,
+  "ms": 1482
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 6,
+  "hash": "da55a6de64c505f9624f313a23dfc5e12e0c1987",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 406,
+  "ms": 1396
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 7,
+  "hash": "be410f1fea562923bfa602a02b390ea4b0cdbace",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 348,
+  "ms": 1290
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 8,
+  "hash": "6b81bb99425e113ae7df1b74ebfa2a4f65e9a998",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 484,
+  "ms": 1747
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 9,
+  "hash": "e19bcc411acc72daff093c78114cb3de561bdab9",
+  "winner": "greyjoy",
+  "turn": 6,
+  "steps": 220,
+  "ms": 683
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 10,
+  "hash": "836b01b75a1d3bca81f5fc45f5c1655db720692c",
+  "winner": "baratheon",
+  "turn": 7,
+  "steps": 308,
+  "ms": 1416
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 11,
+  "hash": "34088fd11a3cd58f9ae67f7ab51de687034fd5b2",
+  "winner": "baratheon",
+  "turn": 10,
+  "steps": 439,
+  "ms": 1763
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 12,
+  "hash": "ac2ef6811ca79353b6dc4302ad22d88ca368a468",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 363,
+  "ms": 1212
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 13,
+  "hash": "7109be594bb12a214752e921743c958d7f1777e6",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 422,
+  "ms": 1642
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 14,
+  "hash": "75d8d52f16a3059eddca5fb2126ced0b5282f55a",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 416,
+  "ms": 1641
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 15,
+  "hash": "10a12570757df90a95c1e305a7a53e344ffb5753",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 460,
+  "ms": 1541
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 16,
+  "hash": "4e04b3d4b848bd9b7447dee6c7101464a1c80844",
+  "winner": "martell",
+  "turn": 9,
+  "steps": 362,
+  "ms": 1343
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 17,
+  "hash": "26cb55f5e047a52331612c419f01ab59c46ddf33",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 497,
+  "ms": 1919
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 18,
+  "hash": "261e9f1bdd5ddd707f10053c76ce64444ce79d66",
+  "winner": "greyjoy",
+  "turn": 8,
+  "steps": 341,
+  "ms": 1235
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 19,
+  "hash": "c964a9f8c2a832032ac34d66bbbe003a141ed8f1",
+  "winner": "baratheon",
+  "turn": 9,
+  "steps": 411,
+  "ms": 1598
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 20,
+  "hash": "17aa3e5252cd5a0894297594159473cd4a992092",
+  "winner": "greyjoy",
+  "turn": 7,
+  "steps": 263,
+  "ms": 968
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 21,
+  "hash": "a77d9e40f92cf04fab0d1e6bb8488e1e4c9aac97",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 372,
+  "ms": 1511
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 22,
+  "hash": "703b04650adffd46e1810253525db71202909289",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 442,
+  "ms": 1699
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 23,
+  "hash": "b86ee99f0a11a124501f5510d6d473f68cd730c5",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 390,
+  "ms": 1437
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 24,
+  "hash": "6302e04a6975e152e8cf787ac90d31a0797018ed",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 436,
+  "ms": 1607
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 25,
+  "hash": "427b5862d718d7583a1653a468fb637211987c0c",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 482,
+  "ms": 1829
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 26,
+  "hash": "4f2ddc8ebbada97df084947b31ff3202795ede3c",
+  "winner": "greyjoy",
+  "turn": 7,
+  "steps": 239,
+  "ms": 837
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 27,
+  "hash": "c0ee929d9f1f7254a68f36625599a5dd4cb8d812",
+  "winner": "greyjoy",
+  "turn": 8,
+  "steps": 310,
+  "ms": 1097
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 28,
+  "hash": "b99be66a467becc09b97b3073d0f77322c54ffce",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 447,
+  "ms": 1648
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 29,
+  "hash": "df4a489e10412c43edcf45095a0c1185aa1b0fb2",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 448,
+  "ms": 1703
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 30,
+  "hash": "31f5d07057047401e47422760503d9bffb06dcb5",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 410,
+  "ms": 1448
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 31,
+  "hash": "2bf90962d906404fd7e0ce3503f37ae228839e36",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 402,
+  "ms": 1443
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 32,
+  "hash": "eb90f0b88fdd4ef827f54bc41821832c73107e0f",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 440,
+  "ms": 1709
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 33,
+  "hash": "a0b56518e5f532382eadfbf5cb58f6c2a52595c0",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 354,
+  "ms": 1373
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 34,
+  "hash": "b0032865769741578a96bb66f737dd1e7151bb4d",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 463,
+  "ms": 2052
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 35,
+  "hash": "b0c3b0d3e8673ea5e319677fd34a87b0bb11a973",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 418,
+  "ms": 1961
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 36,
+  "hash": "71df59f74d618409433b71601520c7e32e0e1ff2",
+  "winner": "martell",
+  "turn": 8,
+  "steps": 317,
+  "ms": 1605
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 37,
+  "hash": "23c8c5ec7f92008b4e227714e3ac1faed225e696",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 401,
+  "ms": 1429
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 38,
+  "hash": "77048a2f252bd4c9d93f795f686c66e4fc8b2227",
+  "winner": "greyjoy",
+  "turn": 9,
+  "steps": 295,
+  "ms": 1496
+ },
+ {
+  "lineup": "allsmart",
+  "seed": 39,
+  "hash": "261f2760a972efba4365b3d96e790cc7aeb61007",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 402,
+  "ms": 1752
+ },
+ {
+  "lineup": "pool",
+  "seed": 0,
+  "hash": "81f1823ff9c36ea90eb1d949a410a542a2ad1105",
+  "winner": "greyjoy",
+  "turn": 9,
+  "steps": 350,
+  "ms": 1415
+ },
+ {
+  "lineup": "pool",
+  "seed": 1,
+  "hash": "e29a1b7d84288d86464cfe23c1ed35f0889d21ea",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 365,
+  "ms": 1678
+ },
+ {
+  "lineup": "pool",
+  "seed": 2,
+  "hash": "8b78923fbd7cc9f57bf3422008c85923d2fa45c6",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 385,
+  "ms": 1847
+ },
+ {
+  "lineup": "pool",
+  "seed": 3,
+  "hash": "d438e43e962e1db5cbbafc0e8c0d1b1d09631bd0",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 442,
+  "ms": 1509
+ },
+ {
+  "lineup": "pool",
+  "seed": 4,
+  "hash": "e9d1d3c236b385ed9ece80b1128206d38dc8e137",
+  "winner": "greyjoy",
+  "turn": 5,
+  "steps": 194,
+  "ms": 714
+ },
+ {
+  "lineup": "pool",
+  "seed": 5,
+  "hash": "f552b2ee1532a4b9e53531bf3153e1fdb90726dd",
+  "winner": "baratheon",
+  "turn": 10,
+  "steps": 385,
+  "ms": 1284
+ },
+ {
+  "lineup": "pool",
+  "seed": 6,
+  "hash": "69080734a81d5e88333c982bb1b1af1175ffc66e",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 407,
+  "ms": 1328
+ },
+ {
+  "lineup": "pool",
+  "seed": 7,
+  "hash": "56a5ec07f2f82ee049b41f23ab1703ec73fde929",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 423,
+  "ms": 1582
+ },
+ {
+  "lineup": "pool",
+  "seed": 8,
+  "hash": "3b3e94c4f7a5de22c8d4aca6fc2f1ab8ad7bccf7",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 369,
+  "ms": 1449
+ },
+ {
+  "lineup": "pool",
+  "seed": 9,
+  "hash": "541b46687b51e59a979214fa9a458714bdfcbb91",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 367,
+  "ms": 1469
+ },
+ {
+  "lineup": "pool",
+  "seed": 10,
+  "hash": "cbd12501f02365e6e87fa2f773ad3d4f592b25cf",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 438,
+  "ms": 1877
+ },
+ {
+  "lineup": "pool",
+  "seed": 11,
+  "hash": "6c30de7f833bc33a2e3ba935d08976d8fab13baf",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 449,
+  "ms": 1464
+ },
+ {
+  "lineup": "pool",
+  "seed": 12,
+  "hash": "3c74cf8acf6c179fa0ff7ec8628824c8d9f9cb4d",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 390,
+  "ms": 1216
+ },
+ {
+  "lineup": "pool",
+  "seed": 13,
+  "hash": "98055c6a9b818d34c042c457cc9558a948ef53f1",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 478,
+  "ms": 1899
+ },
+ {
+  "lineup": "pool",
+  "seed": 14,
+  "hash": "d6e9aa61673897f04ec5218fee2f579450407156",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 425,
+  "ms": 1632
+ },
+ {
+  "lineup": "pool",
+  "seed": 15,
+  "hash": "a4f471159e146aa50e5ac8b0b5b2d4d052db6bde",
+  "winner": "baratheon",
+  "turn": 10,
+  "steps": 455,
+  "ms": 1775
+ },
+ {
+  "lineup": "pool",
+  "seed": 16,
+  "hash": "907d380c883c4345a6c193494daa6d6a1bab072d",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 509,
+  "ms": 2172
+ },
+ {
+  "lineup": "pool",
+  "seed": 17,
+  "hash": "186c3e87363b248e9280968ea45d31251e5c77c1",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 409,
+  "ms": 1546
+ },
+ {
+  "lineup": "pool",
+  "seed": 18,
+  "hash": "6c08742251bdb30870e82988ac965aeabbfe3f6f",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 505,
+  "ms": 2176
+ },
+ {
+  "lineup": "pool",
+  "seed": 19,
+  "hash": "15f04eda7f23de8b6ede2db55a24f6432cdf5ee1",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 404,
+  "ms": 1301
+ },
+ {
+  "lineup": "pool",
+  "seed": 20,
+  "hash": "7bbcfa74294407de7b9bd67178cb6375c230fd9c",
+  "winner": "greyjoy",
+  "turn": 9,
+  "steps": 341,
+  "ms": 1020
+ },
+ {
+  "lineup": "pool",
+  "seed": 21,
+  "hash": "dd3c9f0551b36a843fc7f55fd98ff057f607245e",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 452,
+  "ms": 1717
+ },
+ {
+  "lineup": "pool",
+  "seed": 22,
+  "hash": "596093b1e4023e189782691353406a37d5771bdf",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 383,
+  "ms": 1322
+ },
+ {
+  "lineup": "pool",
+  "seed": 23,
+  "hash": "712b129adb5e61f8eb990cb66f461b1d0f26619e",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 347,
+  "ms": 1600
+ },
+ {
+  "lineup": "pool",
+  "seed": 24,
+  "hash": "1b115c78b47bb73b2a8c20d631230d25b400bda8",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 360,
+  "ms": 1720
+ },
+ {
+  "lineup": "pool",
+  "seed": 25,
+  "hash": "61b5c969d8f31cd42799c090ef29267c9aa41c07",
+  "winner": "lannister",
+  "turn": 6,
+  "steps": 243,
+  "ms": 1075
+ },
+ {
+  "lineup": "pool",
+  "seed": 26,
+  "hash": "cde99e4ab5ef35826173b51f668d09d5ea0d1cd7",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 396,
+  "ms": 1520
+ },
+ {
+  "lineup": "pool",
+  "seed": 27,
+  "hash": "8f305a8ffd461da9e453d7b030f01f8eef2ed709",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 378,
+  "ms": 1843
+ },
+ {
+  "lineup": "pool",
+  "seed": 28,
+  "hash": "6bf32f4e29ce83ed1a6f7e940a0102b572e20dfc",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 472,
+  "ms": 2199
+ },
+ {
+  "lineup": "pool",
+  "seed": 29,
+  "hash": "fb971df59a778f9884b566144a8a99366dd3249d",
+  "winner": "martell",
+  "turn": 9,
+  "steps": 306,
+  "ms": 1274
+ },
+ {
+  "lineup": "pool",
+  "seed": 30,
+  "hash": "ef0e365081772fb938eb8d69e7ae995c7ee11ec6",
+  "winner": "martell",
+  "turn": 7,
+  "steps": 270,
+  "ms": 1172
+ },
+ {
+  "lineup": "pool",
+  "seed": 31,
+  "hash": "9b159f8c6c2752a22c2dc88eb5a0e7e256902ded",
+  "winner": "greyjoy",
+  "turn": 5,
+  "steps": 130,
+  "ms": 647
+ },
+ {
+  "lineup": "pool",
+  "seed": 32,
+  "hash": "ab28d82ecc33504f8f915d3a724bc3c526f2383f",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 449,
+  "ms": 1676
+ },
+ {
+  "lineup": "pool",
+  "seed": 33,
+  "hash": "3cc3286efab9e1e91365238627be43cafff00fbb",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 454,
+  "ms": 2008
+ },
+ {
+  "lineup": "pool",
+  "seed": 34,
+  "hash": "2c0b5703540bc00b31d1c995b174cb682d29bbb3",
+  "winner": "lannister",
+  "turn": 6,
+  "steps": 266,
+  "ms": 1107
+ },
+ {
+  "lineup": "pool",
+  "seed": 35,
+  "hash": "5d916d26dddc09310ed4c2c9174fd195212ad50f",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 402,
+  "ms": 1407
+ },
+ {
+  "lineup": "pool",
+  "seed": 36,
+  "hash": "192e871dc021a0379b8e17ecb873d5b94408ab5a",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 430,
+  "ms": 1595
+ },
+ {
+  "lineup": "pool",
+  "seed": 37,
+  "hash": "a36f6289ebbf696ad96686b5a514a205998eedb6",
+  "winner": "stark",
+  "turn": 8,
+  "steps": 281,
+  "ms": 1001
+ },
+ {
+  "lineup": "pool",
+  "seed": 38,
+  "hash": "80864e160614fa2d3ebacba219e15c524c2101b7",
+  "winner": "stark",
+  "turn": 6,
+  "steps": 227,
+  "ms": 792
+ },
+ {
+  "lineup": "pool",
+  "seed": 39,
+  "hash": "8a1ecec420df234d5ad34ae6589da72fb4577a9e",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 448,
+  "ms": 1662
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 0,
+  "hash": "f21e3a93a09586b143bd5f107d02616087ac595a",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 234,
+  "ms": 417
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 1,
+  "hash": "cad8b278e56844a3d5545895a55b14874feb344e",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 300,
+  "ms": 630
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 2,
+  "hash": "e3e3496ceaa2841e65e64ffd61be075ffe1f86fe",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 248,
+  "ms": 455
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 3,
+  "hash": "3d98d836d67927d8687b7aaa7e9da4bcb9edfa28",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 258,
+  "ms": 527
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 4,
+  "hash": "5205072c942f39ebf0c28b952c0792ee4653c7f5",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 254,
+  "ms": 482
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 5,
+  "hash": "0c03bc445bdf7906e3c8803308eb5a8837b1f29f",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 219,
+  "ms": 470
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 6,
+  "hash": "53409d861af629490ddc085369a65188cc91609b",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 290,
+  "ms": 644
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 7,
+  "hash": "c1134d1f0460f4e71672e22748f8a2077391368b",
+  "winner": "baratheon",
+  "turn": 10,
+  "steps": 309,
+  "ms": 585
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 8,
+  "hash": "23b42431450ba4f393374b2e4d6b8c4e62997560",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 307,
+  "ms": 624
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 9,
+  "hash": "a3a40b3de98295070685afe59f2a9240755582c5",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 258,
+  "ms": 595
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 10,
+  "hash": "59a172b0d4a5527d745f852bf951bce2e1db9c47",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 383,
+  "ms": 711
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 11,
+  "hash": "dc39877c251ced6abe03ff0ad6ed20b936d61576",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 306,
+  "ms": 566
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 12,
+  "hash": "cd9618d3f9984248f7a4cc01e6bb241ab5601e49",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 218,
+  "ms": 433
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 13,
+  "hash": "f66ce42f0fb2218b4631bdb06347f6e85eb2fb85",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 241,
+  "ms": 430
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 14,
+  "hash": "ad88e923652dcab10e44b9d25e87a8413bb6ea81",
+  "winner": "baratheon",
+  "turn": 10,
+  "steps": 263,
+  "ms": 516
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 15,
+  "hash": "2b8c1b7300c5eed4696f16fe23671e55be942e6e",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 221,
+  "ms": 506
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 16,
+  "hash": "c281711cc44856f4e77325fee0759c0c302d0e96",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 327,
+  "ms": 696
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 17,
+  "hash": "5d4950ba74548343921dec67254af94d97b35a5b",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 288,
+  "ms": 505
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 18,
+  "hash": "797f33991afb2060d3580fde5b9931c196c0e391",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 291,
+  "ms": 609
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 19,
+  "hash": "cb90c2bcdf18cf9e23276c19618d643c76c44c95",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 250,
+  "ms": 456
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 20,
+  "hash": "6a65af5c6a0c82141c0af2f84774c9ba039ba8b8",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 262,
+  "ms": 550
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 21,
+  "hash": "f47f03441730e8a2b6e46fc7d918df1c8d85a430",
+  "winner": "baratheon",
+  "turn": 10,
+  "steps": 312,
+  "ms": 667
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 22,
+  "hash": "6bbbebcdd05473d6df599258c451976e5bb12ae9",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 247,
+  "ms": 501
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 23,
+  "hash": "f7017bce45bc057166a057c3aeef2519c8b741d4",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 249,
+  "ms": 529
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 24,
+  "hash": "7c9837108d836fb86182c867e261ba7b715107eb",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 297,
+  "ms": 613
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 25,
+  "hash": "830163f3ed248396e26294f8fb0619715a3992c7",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 283,
+  "ms": 632
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 26,
+  "hash": "a1252875fb23017e66bcf115dec18b735ad16874",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 264,
+  "ms": 657
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 27,
+  "hash": "d182eccc2d6af612e73d94e9945ccc95b50aea62",
+  "winner": "baratheon",
+  "turn": 10,
+  "steps": 265,
+  "ms": 715
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 28,
+  "hash": "01b9bcb875552b00c55818ed4e04c45b19f01630",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 290,
+  "ms": 663
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 29,
+  "hash": "05158f6327d773ec5c37fc6aaab1c15438334a3f",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 254,
+  "ms": 467
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 30,
+  "hash": "5c9614eca7c7ae13305214cfe6481d50ee94dd48",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 252,
+  "ms": 543
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 31,
+  "hash": "8592994cadcc0ec9e9865f717e0e7ceccc04b82a",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 272,
+  "ms": 555
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 32,
+  "hash": "0d66e99d8ff1645cbe1d1ca42f12cbdbd171cd35",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 276,
+  "ms": 580
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 33,
+  "hash": "03143b39b6060213254fe29382be49d5ec0c80f4",
+  "winner": "baratheon",
+  "turn": 10,
+  "steps": 282,
+  "ms": 694
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 34,
+  "hash": "6a9046e17e4d5b26a40255c61b6b33c03021eafe",
+  "winner": "tyrell",
+  "turn": 10,
+  "steps": 284,
+  "ms": 612
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 35,
+  "hash": "b2ad3be199c1c2ac9896e8bfe3dba1dfe766d8c3",
+  "winner": "lannister",
+  "turn": 10,
+  "steps": 302,
+  "ms": 673
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 36,
+  "hash": "9a5f018189f49e3a1559e90c9db811d4fe2b8ebb",
+  "winner": "martell",
+  "turn": 10,
+  "steps": 283,
+  "ms": 797
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 37,
+  "hash": "8bb08074326b2d1cd5132ff69170c093f094cc60",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 266,
+  "ms": 584
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 38,
+  "hash": "e537707a5a97b0255a689d2888866b13f0650d2d",
+  "winner": "stark",
+  "turn": 10,
+  "steps": 265,
+  "ms": 580
+ },
+ {
+  "lineup": "allrandom",
+  "seed": 39,
+  "hash": "4c2f0d290514edfd55f6cb177e299d40e3bfb96e",
+  "winner": "greyjoy",
+  "turn": 10,
+  "steps": 273,
+  "ms": 667
+ }
+]

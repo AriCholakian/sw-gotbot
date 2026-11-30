@@ -9,7 +9,9 @@
 //     npx ts-node -T src/server/headless/evaluate.ts summarize results*.jsonl [--focus SmartBot --threshold 0.8]
 //
 // Seats are shuffled per game (seatBots), so each bot class gets a random house.
+import "./seededRandom"; // must load before lodash (see seededRandom.ts)
 import * as fs from "fs";
+import { withSeed } from "./seededRandom";
 import { runHeadlessGame } from "./runHeadlessGame";
 import { lineupSampler } from "../../utils/botLineups";
 
@@ -51,6 +53,7 @@ function play(flags: Record<string, string>): void {
   const games = parseInt(flags.games ?? "20", 10);
   const out = flags.out;
   const sample = lineupSampler(lineupName);
+  const seedBase = flags["seed-base"] !== undefined ? parseInt(flags["seed-base"], 10) : undefined;
 
   // The engine and bots are chatty on stalls; keep stdout for progress only.
   const warn = console.warn;
@@ -64,7 +67,9 @@ function play(flags: Record<string, string>): void {
     const t0 = Date.now();
     let row: GameRow;
     try {
-      const r = runHeadlessGame({ bots: sample() });
+      const seed = seedBase !== undefined ? seedBase + i : undefined;
+      const bots = withSeed(seed === undefined ? undefined : seed * 7919 + 1, () => sample());
+      const r = runHeadlessGame({ bots, seed });
       row = {
         lineup: lineupName,
         finished: r.finished,

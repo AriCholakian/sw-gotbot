@@ -82,7 +82,8 @@
     "build-local-client": "webpack --config webpack.client.local.js --mode=production",
     "run-server": "rm -f ./src/server/website-client/local-entire-game.json && ts-node -T src/server/server.ts",
     "generate-json-schemas": "typescript-json-schema --strict-null-checks src/messages/ClientMessage.ts ClientMessage -o src/server/ClientMessage.json --include src/messages/*.ts",
-    "lint": "eslint . --ext .ts,.tsx"
+    "lint": "eslint . --ext .ts,.tsx",
+    "build-headless": "tsc -p tsconfig.headless.json"
   },
   "devDependencies": {
     "@tsconfig/node14": "^1.0.1",

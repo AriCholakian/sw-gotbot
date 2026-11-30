@@ -63,7 +63,9 @@ class Config:
     rollout_steps: int = 64           # lock-step env steps per rollout
     epochs: int = 3
     minibatch: int = 1024
-    amp: bool = True                  # fp16 autocast on CUDA (the laptop 3050 has ~3.7 GB)
+    amp: bool = True                  # bf16 autocast on CUDA (the laptop 3050 has ~3.7 GB). Not fp16:
+                                      # fp16 + GradScaler hit inf grads, the scale collapsed and every
+                                      # optimizer step was skipped from ~update 220 on (overnight run 1).
     lr: float = 2.5e-4
     gamma: float = 0.999              # per decision (~250 decisions per seat per game)
     lam: float = 0.95
@@ -79,6 +81,7 @@ class Config:
     snapshot_minutes: float = 30.0    # keep a numbered checkpoint this often (progress curve)
     stop_at: str = ""                 # optional wall-clock stop time "HH:MM" (overrides total_hours if earlier)
     resume: str = ""
+    reset_opt: bool = False           # on resume, start Adam fresh (weights only)
 
 
 def build_env(cfg: Config, stage: Stage, seed: int) -> VecEnv:
@@ -100,7 +103,8 @@ def wilson_lower(k: int, n: int, z: float = 1.96) -> float:
 def main() -> None:
     ap = argparse.ArgumentParser()
     for f, v in asdict(Config()).items():
-        ap.add_argument(f"--{f.replace('_', '-')}", type=type(v), default=v)
+        t = (lambda x: x.lower() in ("1", "true", "yes")) if isinstance(v, bool) else type(v)
+        ap.add_argument(f"--{f.replace('_', '-')}", type=t, default=v)
     cfg = Config(**{k.replace("-", "_"): v for k, v in vars(ap.parse_args()).items()})
 
     run = Path(cfg.run)
@@ -116,17 +120,22 @@ def main() -> None:
     model = AgotPolicy(env.obs_dim, env.act_dim, region_offset=off["region"], d=cfg.d_model, layers=cfg.layers).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, eps=1e-5)
     use_amp = cfg.amp and device.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    amp_dtype = torch.bfloat16 if use_amp and torch.cuda.is_bf16_supported() else torch.float16
     update = 0
     if cfg.resume:
         ck = torch.load(cfg.resume, map_location=device)
         model.load_state_dict(ck["model"])
-        opt.load_state_dict(ck["opt"])
+        if not cfg.reset_opt:
+            opt.load_state_dict(ck["opt"])
         update, stage_i = ck["update"], ck.get("stage", stage_i)
+        if stage_i != cfg.start_stage:  # env was built for start_stage
+            env.close()
+            env = build_env(cfg, STAGES[stage_i], cfg.seed + update)
+            off = env.spec["offsets"]
     print(f"model {param_count(model)/1e6:.2f}M params, {env.n} envs, stage {STAGES[stage_i].name}", flush=True)
 
     store = RolloutStore(cfg.gamma, cfg.lam)
-    # Recent 1-agent episode outcomes per opponent lineup: deque of (won, agent_house)
+    # Recent 1-agent episode outcomes per opponent lineup: deque of (won, agent_house, castles, rank)
     results: dict[str, collections.deque] = collections.defaultdict(lambda: collections.deque(maxlen=STAGES[stage_i].gate_episodes))
     batch = env.reset()
     t_start = time.time()
@@ -147,6 +156,9 @@ def main() -> None:
         deadline = min(deadline, stop)
     last_snapshot = time.time()
 
+    if use_amp and amp_dtype == torch.float16:
+        print("warning: no bf16 on this GPU; fp16 autocast without GradScaler may overflow", flush=True)
+
     while time.time() < deadline:
         # ---------------- collect
         model.eval()
@@ -155,7 +167,7 @@ def main() -> None:
             with torch.inference_mode():
                 obs_t = torch.from_numpy(batch.obs).to(device)
                 mask_t = torch.from_numpy(batch.masks).to(device)
-                with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
+                with torch.autocast(device.type, dtype=amp_dtype, enabled=use_amp):
                     logits, values = model(obs_t)
                 logits, values = logits.float(), values.float()
                 dist = torch.distributions.Categorical(logits=masked_logits(logits, mask_t))
@@ -172,7 +184,11 @@ def main() -> None:
                 ep = batch.episodes[i]
                 spec = env.env_spec[i]
                 if ep and spec.agents == 1 and not ep["truncated"]:
-                    results[spec.opponents].append((ep["winner"] in ep["agentHouses"], ep["agentHouses"][0]))
+                    me = ep["agentHouses"][0]
+                    c = ep.get("castles") or {}
+                    mine = c.get(me, 0)
+                    rank = 1 + sum(1 for h, v in c.items() if h != me and v > mine)
+                    results[spec.opponents].append((ep["winner"] in ep["agentHouses"], me, mine, rank))
         collect_s = time.time() - t0
 
         # ---------------- update
@@ -188,7 +204,7 @@ def main() -> None:
             perm = torch.randperm(n, device=device)
             for s in range(0, n, cfg.minibatch):
                 idx = perm[s:s + cfg.minibatch]
-                with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
+                with torch.autocast(device.type, dtype=amp_dtype, enabled=use_amp):
                     logits, values = model(tensors["obs"][idx].float())
                 logits, values = logits.float(), values.float()
                 dist = torch.distributions.Categorical(logits=masked_logits(logits, tensors["mask"][idx]))
@@ -201,11 +217,13 @@ def main() -> None:
                 ent = dist.entropy().mean()
                 loss = pg + cfg.vf_coef * vloss - cfg.ent_coef * ent
                 opt.zero_grad(set_to_none=True)
-                scaler.scale(loss).backward()
-                scaler.unscale_(opt)
-                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
-                scaler.step(opt)
-                scaler.update()
+                loss.backward()
+                gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                if not (torch.isfinite(loss) and torch.isfinite(gn)):
+                    stats["skipped"].append(1.0)
+                    continue
+                opt.step()
+                stats["skipped"].append(0.0); stats["gradnorm"].append(gn.item())
                 with torch.no_grad():
                     stats["pg"].append(pg.item()); stats["v"].append(vloss.item()); stats["ent"].append(ent.item())
                     stats["kl"].append((tensors["logp"][idx] - logp).mean().item())
@@ -215,12 +233,14 @@ def main() -> None:
 
         # ---------------- log, gate, checkpoint
         stage = STAGES[stage_i]
-        win = {opp: (sum(w for w, _ in d), len(d)) for opp, d in results.items()}
+        win = {opp: (sum(r[0] for r in d), len(d)) for opp, d in results.items()}
+        castles = {opp: round(float(np.mean([r[2] for r in d if len(r) > 2])), 2) for opp, d in results.items() if any(len(r) > 2 for r in d)}
+        rank = {opp: round(float(np.mean([r[3] for r in d if len(r) > 3])), 2) for opp, d in results.items() if any(len(r) > 3 for r in d)}
         entry = {"update": update, "stage": stage.name, "hours": round((time.time() - t_start) / 3600, 3),
                  "decisions": decisions_total, "batch": n, "dps": round(cfg.rollout_steps * env.n / collect_s),
                  "collect_s": round(collect_s, 1), "update_s": round(update_s, 1),
                  **{k: round(float(np.mean(v)), 4) for k, v in stats.items()},
-                 "win": {opp: f"{k}/{m}" for opp, (k, m) in win.items()}}
+                 "win": {opp: f"{k}/{m}" for opp, (k, m) in win.items()}, "castles": castles, "rank": rank}
         log.write(json.dumps(entry) + "\n"); log.flush()
         if update % 5 == 0 or update == 1:
             print(json.dumps(entry), flush=True)

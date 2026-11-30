@@ -66,7 +66,7 @@ export const DEFAULT_ENV_CONFIG: EnvConfig = {
 };
 
 export interface RewardEvent { house: string; reward: number; done: boolean }
-export interface EpisodeInfo { winner: string | null; turn: number; agentHouses: string[]; truncated: boolean; decisions: number }
+export interface EpisodeInfo { winner: string | null; turn: number; agentHouses: string[]; truncated: boolean; decisions: number; castles: Record<string, number> }
 
 /** Placeholder controller registered for agent seats (the env decides for them). */
 class AgentSeat implements BotController {
@@ -282,7 +282,9 @@ export class AgotEnv {
             const reward = (this.pendingReward.get(h) ?? 0) + (winner === h ? this.cfg.winReward : 0);
             this.events.push({ house: h, reward, done: true });
         }
-        this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions };
+        const castles: Record<string, number> = {};
+        if (ingame) for (const h of ingame.game.houses.values) castles[h.id] = ingame.game.getVictoryPoints(h);
+        this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles };
         this.builder = null;
         this.actingUser = null;
         this.episodeDone = true;

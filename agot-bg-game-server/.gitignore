@@ -92,3 +92,4 @@ typings/
 
 dist/
 src/server/ClientMessage.json
+eval-results/

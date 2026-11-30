@@ -39,9 +39,11 @@ export default class SimpleBot extends BaseBot {
             .filter((r) => !state.placedOrders.has(r));
 
         for (const region of emptyRegions) {
-            const legalOrder = state
-                .getAvailableOrders(player.house)
-                .find(
+            const available = state.getAvailableOrders(player.house);
+            // The engine accepts a restricted order only when no unrestricted one is
+            // left; skipping the region instead leaves it empty and "ready" is refused.
+            const legalOrder =
+                available.find(
                     (o) =>
                         !state.game.isOrderRestricted(
                             region,
@@ -49,7 +51,7 @@ export default class SimpleBot extends BaseBot {
                             state.planningGameState.planningRestrictions,
                             true
                         )
-                );
+                ) ?? available[0];
 
             if (!legalOrder) continue;
 

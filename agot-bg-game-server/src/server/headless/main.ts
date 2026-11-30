@@ -1,12 +1,16 @@
 import { runHeadlessGame } from "./runHeadlessGame";
+import { getBotLineup } from "../../utils/botLineups";
 
+// Quick smoke test: `BOT_LINEUP=onesmart npx ts-node -T src/server/headless/main.ts`
+// For win-rate measurements use evaluate.ts.
 const N = 10;
+const bots = getBotLineup(process.env.BOT_LINEUP);
 let completed = 0;
 console.time(`${N} games`);
 for (let i = 0; i < N; i++) {
-  const g = runHeadlessGame();
-  if (g.ingameGameState?.isEndedOrCancelled) completed++;
-  else console.warn(`Game ${i} did not finish - turn ${g.ingameGameState?.game.turn}, state: ${g.leafState.constructor.name}`);
+  const r = runHeadlessGame({ bots });
+  if (r.finished) completed++;
+  else console.warn(`Game ${i} did not finish - turn ${r.turn}, state: ${r.endState}`);
 }
 console.timeEnd(`${N} games`);
 console.log(`${completed}/${N} completed`);

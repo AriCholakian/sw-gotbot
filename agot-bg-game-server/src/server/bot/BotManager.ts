@@ -13,6 +13,27 @@ export default class BotManager {
     return this.bots.has(userId);
   }
 
+  /**
+   * Synchronous single action for headless runs: lets one waiting bot act.
+   * Returns false when no bot is waiting or the waiting bot could not act
+   * (i.e. the game is over or stuck), so callers can loop without timers.
+   */
+  step(entireGame: EntireGame): boolean {
+    let waiting: User[];
+    try {
+      waiting = entireGame.leafState.getWaitedUsers();
+    } catch {
+      return false;
+    }
+    const botUser = waiting.find((u) => this.bots.has(u.id));
+    if (!botUser) return false;
+    return this.bots.get(botUser.id)!.act(entireGame, botUser);
+  }
+
+  controllerOf(userId: string): BotController | undefined {
+    return this.bots.get(userId);
+  }
+
 tick(entireGame: EntireGame): void {
     let waiting: User[];
     try {

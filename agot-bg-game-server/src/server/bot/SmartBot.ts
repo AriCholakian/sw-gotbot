@@ -178,6 +178,9 @@ export class SmartBotBase extends SimpleBot {
     private neighbourIds = new Map<string, string[]>();
     // Enemy threat per region, cached until the game log grows.
     private threatCache: { key: string; map: Map<string, number> } | null = null;
+    // getValidTargetRegions results within one march decision (the board can't
+    // change mid-decision; march planning asks for many overlapping unit sets).
+    private targetMemo: Map<string, Region[]> | null = null;
 
     constructor(weights: Partial<SmartBotWeights> = {}) {
         super();
@@ -640,7 +643,13 @@ export class SmartBotBase extends SimpleBot {
         const startingRegions = state.getRegionsWithMarchOrder();
         if (startingRegions.length === 0) return false;
 
-        const plans = startingRegions.map((r) => ({ r, ...this.buildMarch(state, world, house, r, board) }));
+        this.targetMemo = new Map();
+        let plans: { r: Region; value: number; moves: [Region, Unit[]][] }[];
+        try {
+            plans = startingRegions.map((r) => ({ r, ...this.buildMarch(state, world, house, r, board) }));
+        } finally {
+            this.targetMemo = null;
+        }
         const chosen = this.choose(plans, (p) => p.value)!;
 
         let moves = chosen.moves;
@@ -662,6 +671,19 @@ export class SmartBotBase extends SimpleBot {
             leavePowerToken: wantToken,
         });
         return true;
+    }
+
+    private validTargets(
+        state: ResolveSingleMarchOrderGameState, from: Region, moves: [Region, Unit[]][], army: Unit[]
+    ): Region[] {
+        if (!this.targetMemo) return state.getValidTargetRegions(from, moves, army);
+        const key = `${from.id}|${moves.map(([r, us]) => `${r.id}:${us.map((u) => u.id).join(",")}`).join(";")}|${army.map((u) => u.id).join(",")}`;
+        let targets = this.targetMemo.get(key);
+        if (!targets) {
+            targets = state.getValidTargetRegions(from, moves, army);
+            this.targetMemo.set(key, targets);
+        }
+        return targets;
     }
 
     /** Units to keep at home so the region's loss risk stays acceptable; [] if none needed. */
@@ -704,7 +726,7 @@ export class SmartBotBase extends SimpleBot {
         for (const army of armies) {
             const left = units.filter((u) => !army.includes(u));
             const exposure = (this.isCastle(from) || from.crownIcons > 0) ? (homeRisk(left) - homeRisk(units)) * stake : 0;
-            for (const t of state.getValidTargetRegions(from, [], army)) {
+            for (const t of this.validTargets(state, from, [], army)) {
                 if (!state.doesMoveTriggerAttack(t)) continue;
                 const v = this.w.marchMult * this.attackValue(world, house, t, this.estimateAttack(world, house, from, t, army, board, marchBonus), army) - exposure;
                 if (v > 0) options.push({ t, army, v });
@@ -725,7 +747,7 @@ export class SmartBotBase extends SimpleBot {
             if (spare.length === 0) break;
             let best: { t: Region; u: Unit; v: number } | null = null;
             for (const u of _.sortBy(spare, (u) => u.getCombatStrength(false))) {
-                for (const t of state.getValidTargetRegions(from, moves, [u])) {
+                for (const t of this.validTargets(state, from, moves, [u])) {
                     if (state.doesMoveTriggerAttack(t) || t.getController() === house) continue;
                     // Ships only take empty seas that border land (ours or castles): no open-sea wandering.
                     if (naval && t.type !== land && this.regionValue(world, t, house) <= this.w.seaValueMult * this.w.seaBase) continue;
@@ -742,7 +764,7 @@ export class SmartBotBase extends SimpleBot {
 
         // 4a. Ships away from the action (ports, quiet seas) reinforce an adjacent front sea of ours.
         if (naval && moves.length === 0 && spare.length > 0 && !this.isFrontSea(world, from, house)) {
-            const front = state.getValidTargetRegions(from, [], spare).find((t) =>
+            const front = this.validTargets(state, from, [], spare).find((t) =>
                 t.type === sea && t.getController() === house && t.units.size > 0 && this.isFrontSea(world, t, house));
             if (front) {
                 moves.push([front, spare]);
@@ -779,7 +801,7 @@ export class SmartBotBase extends SimpleBot {
         };
         const hereBest = nearest(from);
         let best: { t: Region; v: number } | null = null;
-        for (const t of state.getValidTargetRegions(from, [], army)) {
+        for (const t of this.validTargets(state, from, [], army)) {
             if (state.doesMoveTriggerAttack(t)) continue;
             const tBest = nearest(t);
             if (tBest >= hereBest) continue;

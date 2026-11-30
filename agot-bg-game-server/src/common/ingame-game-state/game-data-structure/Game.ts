@@ -459,31 +459,36 @@ export default class Game {
     addedUnits: BetterMap<Region, UnitType[]> = new BetterMap(),
     removedUnits: BetterMap<Region, Unit[]> = new BetterMap()
   ): number[] {
-    // Create a map containing, for each region with an army, the size of this army
-    const armySizes = new BetterMap(
-      this.world.regions.values
-        .filter((r) => r.getController() == house)
-        .map((r) => [r, r.units.size])
-    );
+    // Create a map containing, for each region with an army, the size of this army.
+    // Plain Map and loops: this runs for every candidate move/mustering (hot path).
+    const armySizes = new Map<Region, number>();
+    for (const r of this.world.regions.values) {
+      if (r.getController() == house) {
+        armySizes.set(r, r.units.size);
+      }
+    }
 
-    removedUnits.entries.forEach(([region, units]) => {
-      if (!armySizes.has(region)) {
+    removedUnits.forEach((units, region) => {
+      const size = armySizes.get(region);
+      if (size === undefined) {
         throw new Error(
           `removedUnits contains region ${region.id} but it is not a region with a ${house.id} army in it`
         );
       }
 
-      armySizes.set(region, armySizes.get(region) - units.length);
+      armySizes.set(region, size - units.length);
     });
 
-    addedUnits.entries.forEach(([region, units]) => {
-      armySizes.set(region, armySizes.tryGet(region, 0) + units.length);
+    addedUnits.forEach((units, region) => {
+      armySizes.set(region, (armySizes.get(region) ?? 0) + units.length);
     });
 
-    return _.sortBy(
-      armySizes.values.filter((s) => s > 0),
-      (s) => -s
-    );
+    const sizes: number[] = [];
+    armySizes.forEach((s) => {
+      if (s > 0) sizes.push(s);
+    });
+    // Same result as _.sortBy(sizes, s => -s): descending sizes.
+    return sizes.sort((a, b) => b - a);
   }
 
   getAllHouseCardsInGame(): BetterMap<string, HouseCard> {

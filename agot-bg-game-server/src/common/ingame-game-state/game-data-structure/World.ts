@@ -258,7 +258,28 @@ export default class World {
     );
   }
 
+  // Port <-> land/sea adjacency is static: cached like neighbours. Hot path:
+  // a port's controller is its adjacent land's controller.
+  private portSeaCache = new Map<string, Region>();
+  private portLandCache = new Map<string, Region>();
+
   getAdjacentSeaOfPort(region: Region): Region {
+    const cached = this.portSeaCache.get(region.id);
+    if (cached) return cached;
+    const adjacent = this.computeAdjacentSeaOfPort(region);
+    this.portSeaCache.set(region.id, adjacent);
+    return adjacent;
+  }
+
+  getAdjacentLandOfPort(region: Region): Region {
+    const cached = this.portLandCache.get(region.id);
+    if (cached) return cached;
+    const adjacent = this.computeAdjacentLandOfPort(region);
+    this.portLandCache.set(region.id, adjacent);
+    return adjacent;
+  }
+
+  private computeAdjacentSeaOfPort(region: Region): Region {
     const adjacentSeas = this.getNeighbouringRegions(region).filter(
       (r) => r.type == sea
     );
@@ -272,7 +293,7 @@ export default class World {
     return adjacentSeas[0];
   }
 
-  getAdjacentLandOfPort(region: Region): Region {
+  private computeAdjacentLandOfPort(region: Region): Region {
     const adjacentLands = this.getNeighbouringRegions(region).filter(
       (r) => r.type == land
     );

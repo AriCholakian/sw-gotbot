@@ -149,8 +149,9 @@ export default class Region {
       // All units of this region should have the same allegiance.
       // Take the allegiance of the first unit and check if all units
       // have the same allegiance.
-      const possibleController = this.units.values[0].allegiance;
-      if (!this.units.values.every((u) => u.allegiance == possibleController)) {
+      const units = this.units.values; // one array instead of two per call (hot path)
+      const possibleController = units[0].allegiance;
+      if (!units.every((u) => u.allegiance == possibleController)) {
         throw new Error(
           'getController was called on region "' +
             this.id +

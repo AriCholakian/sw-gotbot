@@ -7,5 +7,5 @@
     "incremental": true,
     "tsBuildInfoFile": "build/headless/.tsbuildinfo"
   },
-  "include": ["src/server/headless/**/*.ts", "src/server/bot/**/*.ts", "src/utils/assets-modules.ts"]
+  "include": ["src/server/headless/**/*.ts", "src/server/bot/**/*.ts", "src/server/rl/**/*.ts", "src/utils/assets-modules.ts"]
 }

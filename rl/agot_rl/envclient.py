@@ -1,0 +1,111 @@
+"""Client for the TypeScript env server (src/server/rl/envServer.ts).
+
+Each EnvProcess runs K games in one Node process. VecEnv drives several
+processes: step() sends actions to all of them first (they step in parallel)
+and then collects the results.
+"""
+from __future__ import annotations
+
+import json
+import os
+import struct
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+GAME_SERVER_DIR = Path(__file__).resolve().parents[2] / "agot-bg-game-server"
+ENV_SERVER_JS = GAME_SERVER_DIR / "build/headless/src/server/rl/envServer.js"
+
+
+@dataclass
+class Batch:
+    obs: np.ndarray        # float32 [N, obsDim]
+    masks: np.ndarray      # bool    [N, actDim]
+    houses: list           # acting house per env
+    kinds: list            # decision kind per env
+    events: list           # per env: list of {house, reward, done}
+    episodes: list         # per env: finished-episode summary or None
+
+
+class EnvProcess:
+    def __init__(self, envs: int = 16, agents: int = 1, opponents: str = "pool", seed: int = 1, shaping: float = 0.1):
+        args = ["node", str(ENV_SERVER_JS), "--envs", str(envs), "--agents", str(agents),
+                "--opponents", opponents, "--seed", str(seed), "--shaping", str(shaping)]
+        env = {k: v for k, v in os.environ.items()}
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=GAME_SERVER_DIR, env=env)
+        self.n = envs
+        self.spec = self._request({"cmd": "spec"})
+        self.obs_dim, self.act_dim = self.spec["obsDim"], self.spec["actDim"]
+
+    # -- framing
+    def _write(self, payload: bytes) -> None:
+        self.proc.stdin.write(struct.pack("<I", len(payload)) + payload)
+        self.proc.stdin.flush()
+
+    def _read(self) -> bytes:
+        head = self.proc.stdout.read(4)
+        if len(head) < 4:
+            raise EOFError("env server closed")
+        (n,) = struct.unpack("<I", head)
+        return self.proc.stdout.read(n)
+
+    def _request(self, msg: dict) -> dict:
+        self._write(json.dumps(msg).encode())
+        return json.loads(self._read())
+
+    # -- split send/receive so several processes can step in parallel
+    def send_reset(self) -> None:
+        self._write(b'{"cmd":"reset"}')
+
+    def send_step(self, actions: np.ndarray) -> None:
+        self._write(json.dumps({"cmd": "step", "actions": [int(a) for a in actions]}).encode())
+
+    def receive(self) -> Batch:
+        header = json.loads(self._read())
+        obs = np.frombuffer(self._read(), dtype=np.float32).reshape(self.n, self.obs_dim)
+        masks = np.frombuffer(self._read(), dtype=np.uint8).reshape(self.n, self.act_dim).astype(bool)
+        return Batch(obs, masks, header["houses"], header["kinds"], header["events"], header["episodes"])
+
+    def close(self) -> None:
+        try:
+            self._write(b'{"cmd":"close"}')
+        except (BrokenPipeError, OSError):
+            pass
+        self.proc.wait(timeout=10)
+
+
+class VecEnv:
+    def __init__(self, processes: int, envs_per_process: int, **kw):
+        base_seed = kw.pop("seed", 1)
+        self.procs = [EnvProcess(envs=envs_per_process, seed=base_seed + 1000 * i, **kw) for i in range(processes)]
+        self.obs_dim, self.act_dim = self.procs[0].obs_dim, self.procs[0].act_dim
+        self.n = processes * envs_per_process
+
+    def _collect(self) -> Batch:
+        parts = [p.receive() for p in self.procs]
+        return Batch(
+            np.concatenate([b.obs for b in parts]),
+            np.concatenate([b.masks for b in parts]),
+            sum((b.houses for b in parts), []),
+            sum((b.kinds for b in parts), []),
+            sum((b.events for b in parts), []),
+            sum((b.episodes for b in parts), []),
+        )
+
+    def reset(self) -> Batch:
+        for p in self.procs:
+            p.send_reset()
+        return self._collect()
+
+    def step(self, actions: np.ndarray) -> Batch:
+        k = 0
+        for p in self.procs:
+            p.send_step(actions[k:k + p.n])
+            k += p.n
+        return self._collect()
+
+    def close(self) -> None:
+        for p in self.procs:
+            p.close()

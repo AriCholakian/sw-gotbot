@@ -43,11 +43,19 @@ export function mulberry32(seed: number): () => number {
  */
 export function withSeed<T>(seed: number | undefined, fn: () => T): T {
     if (seed === undefined) return fn();
+    return withRng(mulberry32(seed), fn);
+}
+
+/**
+ * Like withSeed, but with a caller-owned generator whose state persists across
+ * calls: an RL environment that is stepped many times (interleaved with other
+ * environments) keeps one stream per game, so whole episodes are reproducible.
+ */
+export function withRng<T>(rng: () => number, fn: () => T): T {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const crypto = require("crypto");
     const previous = current;
     const previousRandomBytes = crypto.randomBytes;
-    const rng = mulberry32(seed);
     current = rng;
     crypto.randomBytes = (size: number, callback?: unknown) => {
         if (callback) throw new Error("seeded randomBytes only supports the synchronous form");

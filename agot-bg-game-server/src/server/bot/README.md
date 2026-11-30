@@ -89,29 +89,29 @@ the candidates (`--pick first` to disable) and writes
 exporting a new game (it caches the loaded game). The `showcase` lineup is
 SmartBot plus the five strongest variants; any lineup name works.
 
-## SmartBot v2.0 reference results (vanilla 6-player base game, 2026-11-30)
+## SmartBot v2.1 reference results (vanilla 6-player base game, 2026-11-30)
 
 Measured with `BASE_GAME_SETTINGS` (no vassals, Iron Bank, sea orders or
 gifting; 5 starting power). Results from before that fix used Mother of
 Dragons defaults by accident and are superseded.
 
-| Matchup | Games | SmartBot | 95% CI |
+| Matchup | Games | Result | 95% CI |
 |---|---|---|---|
-| 1 SmartBot vs 5 SimpleBot | 300 | 98.0% wins | 95.7–99.1% |
-| 1 SmartBot vs 5 SmartBotV1 (finished games only) | 95 of 150 | 84.2% wins | 75.6–90.2% |
-| 1 RandomBot vs 5 SmartBot | 60 | RandomBot 0% | 0–6.0% |
+| 1 SmartBot vs 5 SimpleBot | 300 | 99.0% wins | 97.1-99.7% |
+| 1 SmartBot v2.1 vs 5 v2.0 | 270 | 17.8% wins (chance 16.7%) | 13.7-22.8% |
+| 1 SmartBot v2.0 vs 5 v2.1 | 270 | 18.5% wins (chance 16.7%) | 14.3-23.6% |
 
-SmartBotV1 stalls 37% of base games (its own order/march bugs), so the V1
-comparison only uses finished games.
+v2.1 plays the same strength as v2.0 with more sensible naval/order play
+(see Versioning). No stalls in ~2,900 games across all lineups.
 
-Variant tournament (each alone vs 5 SmartBot, 90 games; chance 16.7%): most
-variants land at 5.6–17.8% and all win 82–100% vs 5 SimpleBot. Exception:
-**Courtier** (heavy bidding) beats v2.0: 23.1% over 360 games (95% CI
-19.0–27.7%). `scripts/variant-report.py eval-results/base` reproduces the table.
+Variant tournament (each alone vs 5 SmartBot v2.1, 90 games; chance 16.7%):
+4.4-20.0%; none significantly above SmartBot (closest: Courtier 20.0%,
+13.0-29.4%). All win 76-100% vs 5 SimpleBot.
+`scripts/variant-report.py eval-results/v21final` reproduces the table.
 
-House balance in SmartBot-only games (240): Stark 27.1%, Greyjoy 26.2%,
-Baratheon 21.7%, Martell 13.8%, Tyrell 7.1%, Lannister 4.2% (Lannisport is
-captured in 35% of games).
+House balance in SmartBot-only games (240): Greyjoy 32.9%, Stark 25.8%,
+Tyrell 14.6%, Martell 12.5%, Baratheon 12.1%, Lannister 2.1% (Lannisport is
+captured in a third of games).
 
 ## Gotchas
 

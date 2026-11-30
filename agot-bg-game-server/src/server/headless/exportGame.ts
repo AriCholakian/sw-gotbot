@@ -14,7 +14,7 @@
 //   --pick close|first  "close": smallest castle gap between 1st and 2nd, full-length
 //                       games preferred (default); "first": the first finished game
 //   --out <path>        default: src/server/website-client/local-entire-game.json
-import "./seededRandom"; // must load before lodash (see seededRandom.ts)
+import "./headlessRuntime"; // must load first: MobX shim + seeded randomness
 import * as fs from "fs";
 import * as path from "path";
 import { runHeadlessGame, HeadlessGameResult } from "./runHeadlessGame";

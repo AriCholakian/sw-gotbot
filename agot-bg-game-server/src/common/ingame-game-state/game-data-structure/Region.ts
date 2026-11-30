@@ -32,10 +32,17 @@ export default class Region {
   @observable newUnits: Unit[];
   @observable removedUnits: Unit[];
 
+  // The static data of a region never changes during a game; cache it instead
+  // of walking game -> ingame -> entireGame -> settings on every access.
+  private cachedStaticRegion: StaticRegion | null = null;
+
   get staticRegion(): StaticRegion {
-    return getStaticWorld(
-      this.game.ingame.entireGame.gameSettings
-    ).staticRegions.get(this.id);
+    if (!this.cachedStaticRegion) {
+      this.cachedStaticRegion = getStaticWorld(
+        this.game.ingame.entireGame.gameSettings
+      ).staticRegions.get(this.id);
+    }
+    return this.cachedStaticRegion;
   }
 
   get hasStructure(): boolean {

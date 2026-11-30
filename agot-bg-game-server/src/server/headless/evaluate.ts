@@ -9,7 +9,7 @@
 //     npx ts-node -T src/server/headless/evaluate.ts summarize results*.jsonl [--focus SmartBot --threshold 0.8]
 //
 // Seats are shuffled per game (seatBots), so each bot class gets a random house.
-import "./seededRandom"; // must load before lodash (see seededRandom.ts)
+import "./headlessRuntime"; // must load first: MobX shim + seeded randomness
 import * as fs from "fs";
 import { withSeed } from "./seededRandom";
 import { runHeadlessGame } from "./runHeadlessGame";

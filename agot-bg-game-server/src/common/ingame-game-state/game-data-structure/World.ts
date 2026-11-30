@@ -138,16 +138,26 @@ export default class World {
     };
   }
 
+  // Borders are static for a given World, so neighbours are computed once per
+  // region. Hot path: the engine and bots call this constantly.
+  private neighbourCache = new Map<string, Region[]>();
+
   getNeighbouringRegions(region: Region): Region[] {
-    // There might be multiple borders between the 2 same regions,
-    // this is why _.uniq is used.
-    return _.uniq(
-      this.borders
-        .filter((b) => b.isPart(region.staticRegion))
-        .filter((b) => b.to != null)
-        .map((b) => b.getNeighbour(region.staticRegion) as StaticRegion)
-        .map((sr) => this.getRegion(sr))
-    );
+    let neighbours = this.neighbourCache.get(region.id);
+    if (!neighbours) {
+      // There might be multiple borders between the 2 same regions,
+      // this is why _.uniq is used.
+      neighbours = _.uniq(
+        this.borders
+          .filter((b) => b.isPart(region.staticRegion))
+          .filter((b) => b.to != null)
+          .map((b) => b.getNeighbour(region.staticRegion) as StaticRegion)
+          .map((sr) => this.getRegion(sr))
+      );
+      this.neighbourCache.set(region.id, neighbours);
+    }
+    // Copy: callers may modify the returned array.
+    return neighbours.slice();
   }
 
   getReachableRegions(

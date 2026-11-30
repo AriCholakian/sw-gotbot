@@ -1,3 +1,4 @@
+import "./headlessRuntime"; // must load first: MobX shim + seeded randomness
 import { runHeadlessGame } from "./runHeadlessGame";
 import { getBotLineup } from "../../utils/botLineups";
 

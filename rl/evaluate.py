@@ -37,6 +37,7 @@ def main() -> None:
     ap.add_argument("--greedy", action="store_true", help="argmax instead of sampling")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--seed", type=int, default=777)
+    ap.add_argument("--json", action="store_true", help="also print a JSON summary line")
     args = ap.parse_args()
 
     device = torch.device(args.device)
@@ -47,32 +48,53 @@ def main() -> None:
 
     env = VecEnv(specs=[ProcSpec(args.procs, envs=args.envs, agents=1, opponents=args.opponents, shaping=0.0)], seed=args.seed)
     batch = env.reset()
+    # Every env contributes the same number of games. Taking "the first N games
+    # to finish" over-samples short games: an env steps once per agent decision,
+    # so games where the agent has few units (usually going badly) end sooner.
+    per_env = math.ceil(args.games / env.n)
+    env_games = [0] * env.n
     wins, games = 0, 0
-    per_house = collections.defaultdict(lambda: [0, 0])
+    per_house = collections.defaultdict(lambda: [0, 0, 0])  # wins, games, castles
+    castles_total, rank_total = 0, 0
     truncated = 0
-    while games < args.games:
+    while min(env_games) < per_env:
         with torch.inference_mode():
             logits, _ = model(torch.from_numpy(batch.obs).to(device))
             logits = masked_logits(logits, torch.from_numpy(batch.masks).to(device))
             acts = logits.argmax(-1) if args.greedy else torch.distributions.Categorical(logits=logits).sample()
         batch = env.step(acts.cpu().numpy())
-        for ep in batch.episodes:
-            if not ep or games >= args.games:
+        for i, ep in enumerate(batch.episodes):
+            if not ep or env_games[i] >= per_env:
                 continue
+            env_games[i] += 1
             if ep["truncated"]:
                 truncated += 1
             won = ep["winner"] in ep["agentHouses"]
             wins += won
             games += 1
             h = ep["agentHouses"][0]
+            c = ep.get("castles") or {}
+            mine = c.get(h, 0)
+            castles_total += mine
+            rank_total += 1 + sum(1 for o, v in c.items() if o != h and v > mine)
             per_house[h][0] += won
             per_house[h][1] += 1
+            per_house[h][2] += mine
     env.close()
     lo, hi = wilson(wins, games)
     print(f"{args.checkpoint} vs 5x {args.opponents} ({'greedy' if args.greedy else 'sampled'}): "
-          f"{wins}/{games} = {100*wins/games:.1f}% [{100*lo:.1f}, {100*hi:.1f}] (chance 16.7%), truncated {truncated}")
-    for h, (k, n) in sorted(per_house.items()):
-        print(f"  {h:10} {k}/{n}")
+          f"{wins}/{games} = {100*wins/games:.1f}% [{100*lo:.1f}, {100*hi:.1f}] (chance 16.7%), "
+          f"castles {castles_total/games:.2f}, rank {rank_total/games:.2f}, truncated {truncated}")
+    for h, (k, n, c) in sorted(per_house.items()):
+        print(f"  {h:10} {k}/{n}  castles {c/n:.2f}")
+    house_avg_castles = sum(c / n for _, n, c in per_house.values()) / len(per_house)
+    house_avg_win = sum(k / n for k, n, _ in per_house.values()) / len(per_house)
+    print(f"  house-balanced: win {100*house_avg_win:.1f}%, castles {house_avg_castles:.2f}")
+    if args.json:
+        import json
+        print("JSON " + json.dumps({"checkpoint": args.checkpoint, "opponents": args.opponents, "greedy": args.greedy,
+                                    "games": games, "wins": wins, "houseAvgWin": house_avg_win, "houseAvgCastles": house_avg_castles, "castles": castles_total / games, "rank": rank_total / games,
+                                    "perHouse": {h: {"wins": k, "games": n, "castles": c / n} for h, (k, n, c) in per_house.items()}}))
 
 
 if __name__ == "__main__":

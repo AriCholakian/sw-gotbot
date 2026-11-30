@@ -44,9 +44,11 @@ STAGES = [
                        ProcSpec(4, agents=1, opponents="allsimple")],
           gate_opponents="allsimple", gate_win_rate=0.5),
     # Most data vs the heuristic pool (2 agent seats per game for more samples per
-    # game); 1-agent processes are the clean win-rate measurement.
-    Stage("2-variants", [ProcSpec(3, agents=6), ProcSpec(1, agents=1, opponents="allsimple"),
-                         ProcSpec(3, agents=1, opponents="pool"), ProcSpec(5, agents=2, opponents="pool")],
+    # game); 1-agent processes are the clean win-rate measurement. Self-play is
+    # kept small: with 3 of 12 processes self-play (overnight run 1) the policy
+    # drifted after ~600 updates and lost ground vs SimpleBot (99% -> 78%).
+    Stage("2-variants", [ProcSpec(1, agents=6), ProcSpec(2, agents=1, opponents="allsimple"),
+                         ProcSpec(3, agents=1, opponents="pool"), ProcSpec(6, agents=2, opponents="pool")],
           gate_opponents="pool", gate_win_rate=0.35),
     Stage("3-smartbot", [ProcSpec(5, agents=6), ProcSpec(4, agents=1, opponents="pool"),
                          ProcSpec(3, agents=1, opponents="allsmart")],

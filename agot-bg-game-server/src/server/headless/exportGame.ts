@@ -28,7 +28,9 @@ const flag = (name: string, dflt: string) => {
 const lineup = flag("lineup", "showcase");
 const candidates = parseInt(flag("candidates", "8"), 10);
 const pick = flag("pick", "close");
-const out = flag("out", path.resolve(__dirname, "../website-client/local-entire-game.json"));
+// Resolve against the source tree even when running from build/headless/.
+const srcHeadlessDir = __dirname.replace(/build[\\/]headless[\\/]/, "");
+const out = flag("out", path.resolve(srcHeadlessDir, "../website-client/local-entire-game.json"));
 
 console.warn = () => {};
 const sample = lineupSampler(lineup);

@@ -69,6 +69,9 @@ export function samplePoolLineup(seats = 6, mix: PoolMix = DEFAULT_POOL_MIX): Bo
 //   allvariants              6 distinct variants
 //   variant:<Name>           1 variant + 5 SmartBot
 //   variantvssimple:<Name>   1 variant + 5 SimpleBot
+//   mix:<k>                  k pool seats + (5 - k) SimpleBot, then a 6th pool seat;
+//                            with one agent seat (which takes the first 5) this is
+//                            the RL opponent ladder, k = 0 (all SimpleBot) .. 5 (all pool)
 //   <fixed>                  any key of botLineups
 // ---------------------------------------------------------------------------
 
@@ -78,6 +81,11 @@ export function lineupSampler(name: string = "allsimple"): () => BotClass[] {
   if (name === "onesmartvspool") return () => [SmartBot, ...samplePoolLineup(5)];
   if (name === "allvariants") return () => _.sampleSize(Object.values(variantClasses), 6);
   const [kind, variant] = name.split(":");
+  if (kind === "mix") {
+    const k = parseInt(variant, 10);
+    if (!(k >= 0 && k <= 5)) throw new Error(`mix:<k> needs 0 <= k <= 5, got "${name}"`);
+    return () => [...samplePoolLineup(k), ..._.times(5 - k, () => SimpleBot), ...samplePoolLineup(1)];
+  }
   const vcls = variant ? variantClasses[variant] : undefined;
   if (vcls) {
     if (kind === "variant") return () => oneAmong(vcls, SmartBot);

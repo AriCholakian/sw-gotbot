@@ -29,6 +29,8 @@ const cfg: Partial<EnvConfig> = {
     agentSeats: parseInt(flag("agents", "1"), 10),
     opponents: flag("opponents", "pool"),
     castleShaping: parseFloat(flag("shaping", "0.1")),
+    rankReward: parseFloat(flag("rank-reward", "0")),
+    midShaping: parseFloat(flag("mid-shaping", "0")),
 };
 console.warn = () => {};
 
@@ -151,6 +153,10 @@ function serve(): void {
                 sendState({ events, timing: { stepMs: Number(t1 - t0) / 1e6, sinceLastMs: lastSend ? Number(t0 - lastSend) / 1e6 : 0 } });
                 lastSend = process.hrtime.bigint();
                 timing.encodeMs = Number(lastSend - t1) / 1e6;
+            } else if (msg.cmd === "config") {
+                // Runtime settings (the trainer anneals midgame shaping).
+                if (typeof msg.midShaping === "number") envs.forEach((e) => e.setMidShaping(msg.midShaping));
+                writeFrame(Buffer.from(JSON.stringify({ ok: true, midShaping: envs[0].cfg.midShaping })));
             } else if (msg.cmd === "close") {
                 process.exit(0);
             }

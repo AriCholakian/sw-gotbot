@@ -30,9 +30,11 @@ class Batch:
 
 
 class EnvProcess:
-    def __init__(self, envs: int = 16, agents: int = 1, opponents: str = "pool", seed: int = 1, shaping: float = 0.1):
+    def __init__(self, envs: int = 16, agents: int = 1, opponents: str = "pool", seed: int = 1, shaping: float = 0.1,
+                 rank_reward: float = 0.0, mid_shaping: float = 0.0):
         args = ["node", str(ENV_SERVER_JS), "--envs", str(envs), "--agents", str(agents),
-                "--opponents", opponents, "--seed", str(seed), "--shaping", str(shaping)]
+                "--opponents", opponents, "--seed", str(seed), "--shaping", str(shaping),
+                "--rank-reward", str(rank_reward), "--mid-shaping", str(mid_shaping)]
         env = {k: v for k, v in os.environ.items()}
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=GAME_SERVER_DIR, env=env)
         self.n = envs
@@ -68,6 +70,9 @@ class EnvProcess:
         masks = np.frombuffer(self._read(), dtype=np.uint8).reshape(self.n, self.act_dim).astype(bool)
         return Batch(obs, masks, header["houses"], header["kinds"], header["events"], header["episodes"])
 
+    def set_config(self, **cfg) -> dict:
+        return self._request({"cmd": "config", **cfg})
+
     def close(self) -> None:
         try:
             self._write(b'{"cmd":"close"}')
@@ -84,6 +89,8 @@ class ProcSpec:
     agents: int = 6
     opponents: str = "pool"
     shaping: float = 0.1
+    rank_reward: float = 0.0
+    mid_shaping: float = 0.0
 
 
 class VecEnv:
@@ -98,7 +105,8 @@ class VecEnv:
             for _ in range(spec.count):
                 i = len(self.procs)
                 self.procs.append(EnvProcess(envs=spec.envs, agents=spec.agents, opponents=spec.opponents,
-                                             seed=seed + 1000 * i, shaping=spec.shaping))
+                                             seed=seed + 1000 * i, shaping=spec.shaping,
+                                             rank_reward=spec.rank_reward, mid_shaping=spec.mid_shaping))
                 self.proc_spec.append(spec)
         self.obs_dim, self.act_dim = self.procs[0].obs_dim, self.procs[0].act_dim
         self.spec = self.procs[0].spec
@@ -128,6 +136,11 @@ class VecEnv:
             p.send_step(actions[k:k + p.n])
             k += p.n
         return self._collect()
+
+    def set_mid_shaping(self, x: float) -> None:
+        """Change the midgame shaping scale in every env (between steps only)."""
+        for p in self.procs:
+            p.set_config(midShaping=float(x))
 
     def close(self) -> None:
         for p in self.procs:

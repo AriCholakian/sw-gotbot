@@ -31,8 +31,9 @@ from agot_rl.rollout import RolloutStore
 class Stage:
     name: str
     procs: list[ProcSpec]
-    gate_opponents: str | None = None  # lineup whose 1-agent win rate gates promotion
+    gate_opponents: str | None = None  # lineup whose 1-agent results gate promotion
     gate_win_rate: float = 1.0
+    gate_max_rank: float | None = None # if set, promote on mean final rank <= this instead of win rate
     gate_episodes: int = 200
     shaping: float = 0.1               # castle-count reward shaping in this stage
 
@@ -54,6 +55,19 @@ STAGES = [
                          ProcSpec(3, agents=1, opponents="allsmart")],
           gate_opponents="allsmart", gate_win_rate=1.01, shaping=0.0),  # final stage: no promotion
 ]
+
+# Opponent ladder: rung k = one agent seat vs k pool bots + (5 - k) SimpleBots
+# ("mix:k"). Most data at the current rung, some at the previous one (against
+# forgetting), one self-play process. Promotion when the agent's mean final
+# rank there is clearly better than a fair share (an equal player averages ~3.1
+# with ties): the agent stays where its choices decide the result.
+LADDER = [
+    Stage(f"L{k}-mix{k}", [ProcSpec(1, agents=6), ProcSpec(2, agents=1, opponents=f"mix:{max(0, k - 1)}"),
+                           ProcSpec(9, agents=1, opponents=f"mix:{k}")],
+          gate_opponents=f"mix:{k}", gate_max_rank=2.75 if k < 5 else 0.0)  # last rung: no promotion
+    for k in range(6)
+]
+CURRICULA = {"default": STAGES, "ladder": LADDER}
 
 
 @dataclass
@@ -84,10 +98,16 @@ class Config:
     stop_at: str = ""                 # optional wall-clock stop time "HH:MM" (overrides total_hours if earlier)
     resume: str = ""
     reset_opt: bool = False           # on resume, start Adam fresh (weights only)
+    curriculum: str = "default"       # "default" (SimpleBot -> pool) or "ladder" (mix:0 .. mix:5)
+    rank_reward: float = 0.0          # terminal reward by final rank: +x for 1st .. -x for 6th
+    mid_shaping: float = 0.0          # midgame potential + battle shaping scale at the start
+    anneal_start: float = 0.3         # fraction of the run where mid shaping starts shrinking ...
+    anneal_end: float = 0.8           # ... and where it reaches 0
 
 
-def build_env(cfg: Config, stage: Stage, seed: int) -> VecEnv:
-    specs = [ProcSpec(p.count, envs=cfg.envs_per_proc, agents=p.agents, opponents=p.opponents, shaping=stage.shaping)
+def build_env(cfg: Config, stage: Stage, seed: int, mid: float = 0.0) -> VecEnv:
+    specs = [ProcSpec(p.count, envs=cfg.envs_per_proc, agents=p.agents, opponents=p.opponents, shaping=stage.shaping,
+                      rank_reward=cfg.rank_reward, mid_shaping=mid)
              for p in stage.procs]
     return VecEnv(specs=specs, seed=seed)
 
@@ -116,8 +136,10 @@ def main() -> None:
     torch.manual_seed(cfg.seed)
     device = torch.device(cfg.device)
 
+    STAGES = CURRICULA[cfg.curriculum]
     stage_i = cfg.start_stage
-    env = build_env(cfg, STAGES[stage_i], cfg.seed)
+    cur_mid = cfg.mid_shaping
+    env = build_env(cfg, STAGES[stage_i], cfg.seed, cur_mid)
     off = env.spec["offsets"]
     model = AgotPolicy(env.obs_dim, env.act_dim, region_offset=off["region"], d=cfg.d_model, layers=cfg.layers).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, eps=1e-5)
@@ -132,7 +154,7 @@ def main() -> None:
         update, stage_i = ck["update"], ck.get("stage", stage_i)
         if stage_i != cfg.start_stage:  # env was built for start_stage
             env.close()
-            env = build_env(cfg, STAGES[stage_i], cfg.seed + update)
+            env = build_env(cfg, STAGES[stage_i], cfg.seed + update, cur_mid)
             off = env.spec["offsets"]
     print(f"model {param_count(model)/1e6:.2f}M params, {env.n} envs, stage {STAGES[stage_i].name}", flush=True)
 
@@ -157,6 +179,16 @@ def main() -> None:
             stop += 24 * 3600
         deadline = min(deadline, stop)
     last_snapshot = time.time()
+
+    def mid_now() -> float:
+        """Midgame shaping scale: full until anneal_start, linear to 0 at anneal_end (fractions of the run)."""
+        if not cfg.mid_shaping:
+            return 0.0
+        frac = (time.time() - t_start) / max(1.0, deadline - t_start)
+        k = (cfg.anneal_end - frac) / max(1e-6, cfg.anneal_end - cfg.anneal_start)
+        return cfg.mid_shaping * min(1.0, max(0.0, k))
+
+    parts_acc: list[dict] = []
 
     if use_amp and amp_dtype == torch.float16:
         print("warning: no bf16 on this GPU; fp16 autocast without GradScaler may overflow", flush=True)
@@ -191,6 +223,8 @@ def main() -> None:
                     mine = c.get(me, 0)
                     rank = 1 + sum(1 for h, v in c.items() if h != me and v > mine)
                     results[spec.opponents].append((ep["winner"] in ep["agentHouses"], me, mine, rank))
+                    if ep.get("rewardParts"):
+                        parts_acc.append(ep["rewardParts"])
         collect_s = time.time() - t0
 
         # ---------------- update
@@ -242,7 +276,10 @@ def main() -> None:
                  "decisions": decisions_total, "batch": n, "dps": round(cfg.rollout_steps * env.n / collect_s),
                  "collect_s": round(collect_s, 1), "update_s": round(update_s, 1),
                  **{k: round(float(np.mean(v)), 4) for k, v in stats.items()},
-                 "win": {opp: f"{k}/{m}" for opp, (k, m) in win.items()}, "castles": castles, "rank": rank}
+                 "win": {opp: f"{k}/{m}" for opp, (k, m) in win.items()}, "castles": castles, "rank": rank,
+                 "mid": round(cur_mid, 4),
+                 "parts": {k: round(float(np.mean([p[k] for p in parts_acc])), 4) for k in parts_acc[0]} if parts_acc else {}}
+        parts_acc = []
         log.write(json.dumps(entry) + "\n"); log.flush()
         if update % 5 == 0 or update == 1:
             print(json.dumps(entry), flush=True)
@@ -252,16 +289,27 @@ def main() -> None:
             save(f"snap-{time.strftime('%H%M')}-u{update:05d}")
             last_snapshot = time.time()
 
+        w = mid_now()
+        if w != cur_mid and (abs(w - cur_mid) >= 0.01 or w == 0.0):
+            env.set_mid_shaping(w)
+            cur_mid = w
+
         gate = stage.gate_opponents
         if gate and gate in win:
             k, m = win[gate]
-            if m >= stage.gate_episodes and wilson_lower(k, m) >= stage.gate_win_rate and stage_i + 1 < len(STAGES):
+            if stage.gate_max_rank is not None:
+                passed = m >= stage.gate_episodes and rank.get(gate, 9) <= stage.gate_max_rank
+                why = f"mean rank {rank.get(gate)} over {m} games vs {gate}"
+            else:
+                passed = m >= stage.gate_episodes and wilson_lower(k, m) >= stage.gate_win_rate
+                why = f"{k}/{m} wins vs {gate}"
+            if passed and stage_i + 1 < len(STAGES):
                 save(f"stage-{stage.name}-done")
                 stage_i += 1
-                print(f"== promoted to stage {STAGES[stage_i].name} after {update} updates "
-                      f"({k}/{m} wins vs {gate})", flush=True)
+                print(f"== promoted to stage {STAGES[stage_i].name} after {update} updates ({why})", flush=True)
+                log.write(json.dumps({"update": update, "promoted": STAGES[stage_i].name, "why": why}) + "\n"); log.flush()
                 env.close()
-                env = build_env(cfg, STAGES[stage_i], cfg.seed + update)
+                env = build_env(cfg, STAGES[stage_i], cfg.seed + update, cur_mid)
                 store = RolloutStore(cfg.gamma, cfg.lam)
                 results = collections.defaultdict(lambda: collections.deque(maxlen=STAGES[stage_i].gate_episodes))
                 batch = env.reset()

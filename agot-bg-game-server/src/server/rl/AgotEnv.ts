@@ -8,8 +8,18 @@
 // atomic steps (see spaces.ts). Other prompts for agent seats are answered by
 // an assistant SmartBot for now (hybrid control, to be phased out).
 //
-// Rewards are reported as events {house, reward, done}: castle-count shaping
-// accrued since that house's last decision, plus the terminal win reward.
+// Rewards are reported as events {house, reward, done}: shaping accrued since
+// that house's last decision, plus the terminal reward. Reward terms:
+//   castle    castleShaping per castle gained/lost
+//   potential midShaping x change in a midgame potential (army vs rivals, supply,
+//             Iron Throne/Fiefdoms position, King's Court stars, castle threat).
+//             The potential is set to 0 at game end, so over a whole game these
+//             terms add up to a constant: they move credit earlier, they never
+//             change which strategy is best.
+//   battle    midShaping x BATTLE_REWARD per combat won (+) or lost (-)
+//   terminal  winReward if the house won, plus rankReward x (3.5 - rank) / 2.5
+//             (+rankReward for 1st place ... -rankReward for 6th; rank = 1 + houses
+//             with strictly more castles)
 // The env never sends an action the engine would reject: masks come from the
 // engine's own validators, and finished moves are re-validated.
 import _ from "lodash";
@@ -57,16 +67,28 @@ export interface EnvConfig {
     opponents: string;         // lineup name; its first (6 - agentSeats) bots fill the other seats
     castleShaping: number;     // reward per castle gained/lost (0 = pure win/loss)
     winReward: number;
+    rankReward: number;        // terminal reward by final castle rank (see header)
+    midShaping: number;        // scale of the midgame potential and battle terms (0 = off)
     seed: number;
     maxStepsPerGame: number;   // safety cap on engine actions per game
 }
 
 export const DEFAULT_ENV_CONFIG: EnvConfig = {
-    agentSeats: 1, opponents: "pool", castleShaping: 0.1, winReward: 1, seed: 1, maxStepsPerGame: 20000,
+    agentSeats: 1, opponents: "pool", castleShaping: 0.1, winReward: 1, rankReward: 0, midShaping: 0, seed: 1, maxStepsPerGame: 20000,
 };
 
+/** Weights inside the midgame potential (each feature is roughly 0..1; a castle is worth castleShaping = 0.1). */
+export const POTENTIAL_WEIGHTS = { army: 0.2, supply: 0.05, tracks: 0.1, stars: 0.05, threatPerCastle: 0.03 };
+const BATTLE_REWARD = 0.02;
+
+export type RewardParts = { castle: number; potential: number; battle: number; terminal: number };
+
 export interface RewardEvent { house: string; reward: number; done: boolean }
-export interface EpisodeInfo { winner: string | null; turn: number; agentHouses: string[]; truncated: boolean; decisions: number; castles: Record<string, number> }
+export interface EpisodeInfo {
+    winner: string | null; turn: number; agentHouses: string[]; truncated: boolean; decisions: number;
+    castles: Record<string, number>;
+    rewardParts: RewardParts; // summed over the game, averaged over agent seats
+}
 
 /** Placeholder controller registered for agent seats (the env decides for them). */
 class AgentSeat implements BotController {
@@ -104,6 +126,10 @@ export class AgotEnv {
     private engineSteps = 0;
     private lastCastles = new Map<string, number>();
     private pendingReward = new Map<string, number>();
+    private lastPotential = new Map<string, number>();
+    private parts = new Map<string, RewardParts>();
+    private logIndex = 0;
+    private pendingAttack: { attacker: string; defender: string | null } | null = null;
     private events: RewardEvent[] = [];
     private decisions = 0;
     private sampleLineup: () => BotClass[];
@@ -147,6 +173,10 @@ export class AgotEnv {
             if (!this.layout) this.layout = makeLayout(ingame.world);
             this.lastCastles = new Map(this.agentHouses.map((h) => [h, ingame.game.getVictoryPoints(ingame.game.houses.get(h))]));
             this.pendingReward = new Map(this.agentHouses.map((h) => [h, 0]));
+            this.lastPotential = new Map(this.agentHouses.map((h) => [h, this.potential(ingame.game.houses.get(h))]));
+            this.parts = new Map(this.agentHouses.map((h) => [h, { castle: 0, potential: 0, battle: 0, terminal: 0 }]));
+            this.logIndex = 0;
+            this.pendingAttack = null;
             this.builder = null;
             this.actingUser = null;
             this.engineSteps = 0;
@@ -256,15 +286,90 @@ export class AgotEnv {
         return false;
     }
 
+    /** Change the midgame shaping scale (annealed by the trainer). */
+    setMidShaping(x: number): void {
+        this.cfg.midShaping = x;
+    }
+
+    private addReward(h: string, part: keyof RewardParts, r: number): void {
+        if (!r) return;
+        this.pendingReward.set(h, (this.pendingReward.get(h) ?? 0) + r);
+        this.parts.get(h)![part] += r;
+    }
+
+    /**
+     * Midgame potential of a house: what usually precedes castles. Army strength
+     * vs the strongest rival, supply level, Iron Throne and Fiefdoms positions,
+     * King's Court stars, and for every castle the house doesn't hold, how well
+     * its adjacent units (land, plus ships as support) outweigh the defenders.
+     */
+    potential(h: House): number {
+        const ingame = this.entireGame.ingameGameState!;
+        const game = ingame.game, world = ingame.world;
+        const W = POTENTIAL_WEIGHTS;
+        const strength = new Map<House, number>();
+        for (const r of world.regions.values) {
+            for (const u of r.units.values) strength.set(u.allegiance, (strength.get(u.allegiance) ?? 0) + (u.type === knight ? 2 : 1));
+        }
+        const mine = strength.get(h) ?? 0;
+        let rival = 0;
+        for (const [o, v] of strength.entries()) if (o !== h) rival = Math.max(rival, v);
+        const army = Math.min(2, rival > 0 ? mine / rival : 2) / 2;
+        const supply = h.supplyLevel / 6;
+        const pos = (track: House[]) => { const i = track.indexOf(h); return i < 0 ? 0 : (5 - i) / 5; };
+        const tracks = (pos(game.ironThroneTrack) + pos(game.fiefdomsTrack)) / 2;
+        const stars = Math.min(1, game.getAllowedCountOfStarredOrders(h) / 3);
+        let threat = 0;
+        for (const r of world.regions.values) {
+            if (r.castleLevel <= 0 || r.isBlocked) continue;
+            const owner = r.getController();
+            if (owner === h) continue;
+            let landAttack = 0, support = 0, defense = r.garrison;
+            for (const u of r.units.values) defense += u.type === knight ? 2 : u.type === siegeEngine ? 0 : 1;
+            for (const n of world.getNeighbouringRegions(r)) {
+                for (const u of n.units.values) {
+                    if (u.allegiance === h) {
+                        if (n.type === land) landAttack += u.type === knight ? 2 : u.type === siegeEngine ? 4 : 1;
+                        else if (n.type === sea) support += 1;
+                    } else if (owner && u.allegiance === owner && n.type !== port) {
+                        defense += u.type === knight ? 2 : u.type === siegeEngine ? 0 : 1;
+                    }
+                }
+            }
+            if (landAttack > 0) threat += 1 / (1 + Math.exp(-(landAttack + support - defense)));
+        }
+        return W.army * army + W.supply * supply + W.tracks * tracks + W.stars * stars + W.threatPerCastle * threat;
+    }
+
+    /** Combats since the last call, from the game log: +/- battle reward for agent seats. */
+    private accrueBattles(): void {
+        const logs = this.entireGame.ingameGameState!.gameLogManager.logs;
+        for (; this.logIndex < logs.length; this.logIndex++) {
+            const d: any = logs[this.logIndex].data;
+            if (d.type === "attack") this.pendingAttack = { attacker: d.attacker, defender: d.attacked ?? null };
+            else if (d.type === "combat-result" && this.pendingAttack) {
+                for (const h of [this.pendingAttack.attacker, this.pendingAttack.defender]) {
+                    if (h && this.parts.has(h)) this.addReward(h, "battle", this.cfg.midShaping * BATTLE_REWARD * (d.winner === h ? 1 : -1));
+                }
+                this.pendingAttack = null;
+            }
+        }
+    }
+
     private accrueShaping(): void {
-        if (!this.cfg.castleShaping) return;
         const game = this.entireGame.ingameGameState!.game;
         for (const h of this.agentHouses) {
-            const now = game.getVictoryPoints(game.houses.get(h));
-            const delta = now - (this.lastCastles.get(h) ?? now);
-            if (delta) this.pendingReward.set(h, (this.pendingReward.get(h) ?? 0) + this.cfg.castleShaping * delta);
-            this.lastCastles.set(h, now);
+            if (this.cfg.castleShaping) {
+                const now = game.getVictoryPoints(game.houses.get(h));
+                const delta = now - (this.lastCastles.get(h) ?? now);
+                this.addReward(h, "castle", this.cfg.castleShaping * delta);
+                this.lastCastles.set(h, now);
+            }
+            const phi = this.potential(game.houses.get(h));
+            this.addReward(h, "potential", this.cfg.midShaping * (phi - (this.lastPotential.get(h) ?? phi)));
+            this.lastPotential.set(h, phi);
         }
+        this.accrueBattles();
         const acting = this.actingHouse;
         if (acting) {
             const r = this.pendingReward.get(acting) ?? 0;
@@ -278,13 +383,20 @@ export class AgotEnv {
         const ingame = this.entireGame.ingameGameState;
         const ended = ingame?.childGameState instanceof GameEndedGameState ? (ingame.childGameState as GameEndedGameState) : null;
         const winner = ended ? ended.winner.id : null;
-        for (const h of this.agentHouses) {
-            const reward = (this.pendingReward.get(h) ?? 0) + (winner === h ? this.cfg.winReward : 0);
-            this.events.push({ house: h, reward, done: true });
-        }
         const castles: Record<string, number> = {};
         if (ingame) for (const h of ingame.game.houses.values) castles[h.id] = ingame.game.getVictoryPoints(h);
-        this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles };
+        for (const h of this.agentHouses) {
+            // Potential is 0 at the end of the game (see header).
+            this.addReward(h, "potential", -this.cfg.midShaping * (this.lastPotential.get(h) ?? 0));
+            const rank = 1 + Object.entries(castles).filter(([o, v]) => o !== h && v > (castles[h] ?? 0)).length;
+            this.addReward(h, "terminal", (winner === h ? this.cfg.winReward : 0) + this.cfg.rankReward * (3.5 - rank) / 2.5);
+            this.events.push({ house: h, reward: this.pendingReward.get(h) ?? 0, done: true });
+            this.pendingReward.set(h, 0);
+        }
+        const n = Math.max(1, this.agentHouses.length);
+        const rewardParts: RewardParts = { castle: 0, potential: 0, battle: 0, terminal: 0 };
+        for (const p of this.parts.values()) for (const k of Object.keys(rewardParts) as (keyof RewardParts)[]) rewardParts[k] += p[k] / n;
+        this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles, rewardParts };
         this.builder = null;
         this.actingUser = null;
         this.episodeDone = true;

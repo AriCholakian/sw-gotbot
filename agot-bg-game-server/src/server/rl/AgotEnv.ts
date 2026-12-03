@@ -23,6 +23,8 @@
 // The env never sends an action the engine would reject: masks come from the
 // engine's own validators, and finished moves are re-validated.
 import _ from "lodash";
+import * as fs from "fs";
+import * as path from "path";
 import { v4 } from "uuid";
 import EntireGame from "../../common/EntireGame";
 import BetterMap from "../../utils/BetterMap";
@@ -71,10 +73,12 @@ export interface EnvConfig {
     midShaping: number;        // scale of the midgame potential and battle terms (0 = off)
     seed: number;
     maxStepsPerGame: number;   // safety cap on engine actions per game
+    agentHouse: string;        // "" = random house for the (first) agent seat, "rotate" = cycle through all six, or a house id
+    exportDir: string;         // if set, every finished game is saved there for the web UI (see exportGame)
 }
 
 export const DEFAULT_ENV_CONFIG: EnvConfig = {
-    agentSeats: 1, opponents: "pool", castleShaping: 0.1, winReward: 1, rankReward: 0, midShaping: 0, seed: 1, maxStepsPerGame: 20000,
+    agentSeats: 1, opponents: "pool", castleShaping: 0.1, winReward: 1, rankReward: 0, midShaping: 0, seed: 1, maxStepsPerGame: 20000, agentHouse: "", exportDir: "",
 };
 
 /** Weights inside the midgame potential (each feature is roughly 0..1; a castle is worth castleShaping = 0.1). */
@@ -134,6 +138,7 @@ export class AgotEnv {
     private decisions = 0;
     private sampleLineup: () => BotClass[];
     episodeDone = false;
+    private gamesStarted = 0;
     lastEpisode: EpisodeInfo | null = null;
 
     constructor(cfg: Partial<EnvConfig> = {}) {
@@ -159,7 +164,10 @@ export class AgotEnv {
             this.manager = new BotManager();
             const opponents = this.sampleLineup().slice(0, 6 - this.cfg.agentSeats);
             const seats: BotClass[] = [..._.times(this.cfg.agentSeats, () => AgentSeat as unknown as BotClass), ...opponents];
-            seatBots(eg, this.manager, seats);
+            const ah = this.cfg.agentHouse;
+            const firstHouse = ah === "rotate" ? HOUSE_IDS[(this.gamesStarted + (this.cfg.seed % 6)) % 6] : ah || undefined;
+            this.gamesStarted++;
+            seatBots(eg, this.manager, seats, firstHouse);
             eg.onSendServerMessage = () => { this.serverMessages++; };
             eg.onClientMessage(owner, { type: "launch-game" });
 
@@ -397,9 +405,27 @@ export class AgotEnv {
         const rewardParts: RewardParts = { castle: 0, potential: 0, battle: 0, terminal: 0 };
         for (const p of this.parts.values()) for (const k of Object.keys(rewardParts) as (keyof RewardParts)[]) rewardParts[k] += p[k] / n;
         this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles, rewardParts };
+        if (this.cfg.exportDir && ingame) this.exportGame(this.lastEpisode);
         this.builder = null;
         this.actingUser = null;
         this.episodeDone = true;
+    }
+
+    /** Save the finished game in the format the local web UI loads (src/server/website-client/local-entire-game.json). */
+    private exportGame(ep: EpisodeInfo): void {
+        const serialized: any = this.entireGame.serializeToClient(null);
+        serialized.id = "1"; // the local server only serves game "1"
+        for (const u of serialized.users ?? []) {
+            const ctl = this.manager.controllerOf(u.id);
+            const who = ctl instanceof AgentSeat ? "RL agent" : ctl ? ctl.constructor.name : u.name;
+            const label = `${who} (${String(u.id).replace(/^bot-/, "")})`;
+            u.name = label;
+            if (u.facelessName !== undefined) u.facelessName = label;
+        }
+        fs.mkdirSync(this.cfg.exportDir, { recursive: true });
+        const file = path.join(this.cfg.exportDir, `game-${this.cfg.seed}-${this.gamesStarted}.json`);
+        fs.writeFileSync(file, JSON.stringify(serialized));
+        fs.appendFileSync(path.join(this.cfg.exportDir, "index.jsonl"), JSON.stringify({ file, ...ep }) + "\n");
     }
 
     // ------------------------------------------------------------------ builders

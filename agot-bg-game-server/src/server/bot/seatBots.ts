@@ -17,7 +17,8 @@ function shuffle<T>(items: T[]): T[] {
 export function seatBots(
   entireGame: EntireGame,
   manager: BotManager,
-  botClasses: BotClass[]
+  botClasses: BotClass[],
+  firstHouse?: string
 ): void {
   const lobby = entireGame.lobbyGameState;
   if (!lobby) throw new Error("seatBots called outside the lobby");
@@ -26,7 +27,11 @@ export function seatBots(
     .getAvailableHouses()
     .filter((h) => !lobby.players.has(h));
 
-  const seatedHouses = shuffle(openHouses).slice(0, botClasses.length);
+  const shuffled = shuffle(openHouses);
+  // Optionally give the first seat (e.g. an RL agent) a fixed house.
+  const fi = firstHouse ? shuffled.findIndex((h) => h.id === firstHouse) : -1;
+  if (fi > 0) shuffled.unshift(...shuffled.splice(fi, 1));
+  const seatedHouses = shuffled.slice(0, botClasses.length);
 
   seatedHouses.forEach((house, i) => {
     const BotClass = botClasses[i];

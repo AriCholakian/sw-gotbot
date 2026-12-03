@@ -31,6 +31,8 @@ const cfg: Partial<EnvConfig> = {
     castleShaping: parseFloat(flag("shaping", "0.1")),
     rankReward: parseFloat(flag("rank-reward", "0")),
     midShaping: parseFloat(flag("mid-shaping", "0")),
+    agentHouse: flag("agent-house", ""),
+    exportDir: flag("export-dir", ""),
 };
 console.warn = () => {};
 

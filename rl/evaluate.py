@@ -38,6 +38,8 @@ def main() -> None:
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--seed", type=int, default=777)
     ap.add_argument("--json", action="store_true", help="also print a JSON summary line")
+    ap.add_argument("--agent-house", default="", help='"rotate" deals every house equally; or a house id')
+    ap.add_argument("--export-dir", default="", help="save every finished game for the web UI (see watch_game.py)")
     args = ap.parse_args()
 
     device = torch.device(args.device)
@@ -46,7 +48,8 @@ def main() -> None:
     model = AgotPolicy(a["obs_dim"], a["act_dim"], a["region_offset"], d=a["d"], layers=a["layers"]).to(device).eval()
     model.load_state_dict(ck["model"])
 
-    env = VecEnv(specs=[ProcSpec(args.procs, envs=args.envs, agents=1, opponents=args.opponents, shaping=0.0)], seed=args.seed)
+    env = VecEnv(specs=[ProcSpec(args.procs, envs=args.envs, agents=1, opponents=args.opponents, shaping=0.0,
+                                 agent_house=args.agent_house, export_dir=args.export_dir)], seed=args.seed)
     batch = env.reset()
     # Every env contributes the same number of games. Taking "the first N games
     # to finish" over-samples short games: an env steps once per agent decision,

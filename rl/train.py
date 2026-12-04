@@ -185,6 +185,8 @@ def game_summary(games: list[dict]) -> dict:
         "end_power": mean(lambda g: g["m"].get("endPower", 0)),
         "end_units": mean(lambda g: g["m"].get("endUnits", 0)),
         "houses": houses,
+        # per house: games finishing 1st..6th
+        "house_ranks": {h: [sum(1 for g in games if g["house"] == h and g["rank"] == r) for r in range(1, 7)] for h in houses},
     }
 
 

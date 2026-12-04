@@ -37,7 +37,8 @@ pre{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:
 .empty{color:var(--muted);font-size:13px;padding:6px 0}
 .chart h3 .i{display:inline-block;width:15px;height:15px;border-radius:50%;border:1px solid var(--axis);color:var(--muted);font-size:10px;line-height:13px;text-align:center;margin-left:6px;cursor:help;font-weight:600}
 .secsub{color:var(--muted);font-size:12px;margin:-4px 0 10px;max-width:90ch}
-.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:12px;margin-bottom:12px}
+.tables{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px;margin-bottom:12px}
+@media(max-width:1000px){.tables{grid-template-columns:minmax(0,1fr)}}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .panel h3{margin:0 0 6px;font-size:13px;font-weight:600}
 .rk{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:6px 10px;align-items:center;font-size:12px}
@@ -45,6 +46,11 @@ pre{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:
 .rk .nm i{width:9px;height:9px;border-radius:50%;flex:none}
 .bar{display:flex;height:20px;border-radius:4px;overflow:hidden}
 .bar span{display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+.hr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px 28px}
+.hr h4{margin:0 0 6px;font-size:12px;font-weight:600;display:flex;gap:6px;align-items:center}
+.hr h4 i{width:9px;height:9px;border-radius:50%}
+.hrow{display:grid;grid-template-columns:6.5em 3.2em minmax(0,1fr);gap:6px;align-items:center;font-size:12px;margin-bottom:4px}
+.hrow .n{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
 .legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--muted);margin-top:8px}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .scroll{overflow-x:auto}
@@ -72,7 +78,8 @@ details>summary{cursor:pointer;font-size:14px;font-weight:600;margin-bottom:8px}
   <section><h2>Runs</h2><div class="runs" id="runs"></div></section>
   <section><h2>Against each opponent lineup</h2><div class="sub" style="color:var(--muted);font-size:12px;margin:-4px 0 8px">One agent seat, rolling last 200 games. Logged values lean low: short, losing games finish first.</div><div class="grid" id="opp"></div></section>
   <section><h2>How its games went</h2><div class="secsub" id="gamessub"></div>
-    <div class="tables"><div class="panel"><h3>Where it finished</h3><div id="ranks"></div></div><div class="panel"><h3>By house</h3><div class="scroll" id="houses"></div></div></div>
+    <div class="tables"><div class="panel"><h3>Where it finished</h3><div id="ranks"></div></div><div class="panel"><h3>By house</h3><div class="scroll" id="houses"></div></div>
+      <div class="panel" style="grid-column:1/-1"><h3>Where it finished, by house</h3><div id="houseranks"></div></div></div>
     <div class="grid" id="games"></div></section>
   <section><h2>Training health</h2><div class="secsub">Is the learning itself working? Hover the ⓘ on a chart for what healthy looks like.</div><div class="grid" id="health"></div></section>
   <section><details><summary>More diagnostics and reward terms</summary><div class="grid" id="health2"></div><h2 style="margin-top:16px">Reward terms per game</h2><div class="secsub">The pieces of the reward the agent received, summed per game. With rank reward on, "terminal" (win bonus plus finishing place) is what it is really optimising.</div><div class="grid" id="parts"></div></details></section>
@@ -272,6 +279,41 @@ function render() {
 
 // ---------------------------------------------------------------- game stats
 
+const HOUSE_COLORS = {baratheon: '#d4a017', greyjoy: '#475569', lannister: '#b91c1c', martell: '#ea7c1e', stark: '#7fa7d9', tyrell: '#15803d'};
+const cap = (h) => h[0].toUpperCase() + h.slice(1);
+
+function stackBar(parts) {  // parts: [{share, color, label, title}]
+  const bar = document.createElement('div'); bar.className = 'bar';
+  parts.forEach((p) => { const sp = document.createElement('span'); sp.style.width = (100 * p.share) + '%'; sp.style.background = p.color; sp.title = p.title; if (p.share >= 0.09) sp.textContent = p.label; bar.appendChild(sp); });
+  return bar;
+}
+
+function renderHouseRanks(runs) {
+  const box = document.createElement('div'); box.className = 'hr';
+  runs.forEach((r) => {
+    const [g] = latestGames(r); if (!g || !g.house_ranks) return;
+    const col = document.createElement('div');
+    const h4 = document.createElement('h4'); const dot = document.createElement('i'); dot.style.background = S.colors[r]; h4.append(dot, r.split('/').pop()); col.appendChild(h4);
+    HOUSES.forEach((h) => {
+      const counts = g.house_ranks[h]; const n = counts ? counts.reduce((a, b) => a + b, 0) : 0;
+      const row = document.createElement('div'); row.className = 'hrow';
+      const nm = document.createElement('span'); nm.textContent = cap(h);
+      const nn = document.createElement('span'); nn.className = 'n'; nn.textContent = n ? `${n} g` : '–';
+      row.append(nm, nn, n ? stackBar(counts.map((c, i) => ({share: c / n, color: RANK_COLORS[i], label: Math.round(100 * c / n) + '%',
+        title: `${cap(h)} finished ${['1st', '2nd', '3rd', '4th', '5th', '6th'][i]} in ${c} of ${n} games`}))) : document.createElement('span'));
+      col.appendChild(row);
+    });
+    const wins = HOUSES.map((h) => [h, g.houses?.[h]?.[0] || 0]), total = wins.reduce((a, [, w]) => a + w, 0);
+    const wr = document.createElement('div'); wr.className = 'hrow'; wr.style.marginTop = '8px';
+    const wl = document.createElement('span'); wl.textContent = 'Wins from'; const wn = document.createElement('span'); wn.className = 'n'; wn.textContent = `${total} w`;
+    wr.append(wl, wn, total ? stackBar(wins.filter(([, w]) => w).map(([h, w]) => ({share: w / total, color: HOUSE_COLORS[h], label: cap(h).slice(0, 4) + ' ' + Math.round(100 * w / total) + '%', title: `${w} of ${total} wins as ${cap(h)}`}))) : document.createElement('span'));
+    col.appendChild(wr);
+    box.appendChild(col);
+  });
+  const note = Object.assign(document.createElement('div'), {className: 'legend', textContent: 'Each row: how that house\'s games ended (same colours as above: dark green = won, red = last). The house is dealt at random, so each row has only ~30 games of the last 200: expect ±15 points of noise. Older logs lack this breakdown.'});
+  $('houseranks').replaceChildren(...(box.children.length ? [box, note] : [Object.assign(document.createElement('div'), {className: 'empty', textContent: 'no per-house finishing data yet (logged from arm b2 on)'})]));
+}
+
 const HOUSES = ['baratheon', 'greyjoy', 'lannister', 'martell', 'stark', 'tyrell'];
 const RANK_COLORS = ['#15803d', '#4ea86a', '#94c9a3', '#e3b7a5', '#d9784f', '#b9381b'];
 const stageGate = (e) => e.gate || (/mix(\d)/.exec(e.stage || '') ? `mix:${/mix(\d)/.exec(e.stage)[1]}` : null);  // older logs have no gate
@@ -332,6 +374,8 @@ function renderGames() {
   });
   tbl.appendChild(tb);
   $('houses').replaceChildren(...(tb.children.length ? [tbl, Object.assign(document.createElement('div'), {className: 'legend', textContent: 'win % · average castles at game end (games). Green = above the 1-in-6 chance level.'})] : [Object.assign(document.createElement('div'), {className: 'empty', textContent: 'no game stats yet'})]));
+
+  renderHouseRanks(runs);
 
   const G = [
     ['Round the game ended', (g) => g.turn, 'Average; 10 means it went the distance', {yMin: 1, yMax: 10, info: 'A game ends after round 10, or as soon as someone holds 7 castles.'}],

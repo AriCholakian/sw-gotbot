@@ -134,6 +134,41 @@ def play_quality(eps: list[dict]) -> dict:
             "march_trims": ratio("marchTrims", "marches")}
 
 
+HOUSES = ["baratheon", "greyjoy", "lannister", "martell", "stark", "tyrell"]
+
+
+def game_summary(games: list[dict]) -> dict:
+    """How the agent's recent games went (one agent seat), for the dashboard."""
+    n = len(games)
+    if not n:
+        return {}
+    mean = lambda f: round(float(np.mean([f(g) for g in games])), 3)
+    tot = lambda k: sum(g["m"].get(k, 0) for g in games)
+    rate = lambda a, b: round(tot(a) / tot(b), 3) if tot(b) else None
+    houses = {}
+    for h in HOUSES:
+        hg = [g for g in games if g["house"] == h]
+        if hg:
+            houses[h] = [sum(g["won"] for g in hg), len(hg), round(float(np.mean([g["castles"] for g in hg])), 2)]
+    return {
+        "n": n,
+        "rank_hist": [round(sum(g["rank"] == r for g in games) / n, 3) for r in range(1, 7)],
+        "turn": mean(lambda g: g["turn"]),
+        "early": mean(lambda g: g["turn"] < 10),
+        "battles": mean(lambda g: g["m"].get("battlesWon", 0) + g["m"].get("battlesLost", 0)),
+        "battle_win": round(tot("battlesWon") / (tot("battlesWon") + tot("battlesLost")), 3) if tot("battlesWon") + tot("battlesLost") else None,
+        "attacks": mean(lambda g: g["m"].get("attacks", 0)),
+        "attacks_supported": rate("attacksSupported", "attacks"),
+        "supports_useful": rate("supportsUseful", "supports"),
+        "wasted_stars": rate("wastedStars", "planning"),
+        "march_trims": rate("marchTrims", "marches"),
+        "end_supply": mean(lambda g: g["m"].get("endSupply", 0)),
+        "end_power": mean(lambda g: g["m"].get("endPower", 0)),
+        "end_units": mean(lambda g: g["m"].get("endUnits", 0)),
+        "houses": houses,
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     for f, v in asdict(Config()).items():
@@ -174,6 +209,8 @@ def main() -> None:
     store = RolloutStore(cfg.gamma, cfg.lam)
     # Recent 1-agent episode outcomes per opponent lineup: deque of (won, agent_house, castles, rank)
     results: dict[str, collections.deque] = collections.defaultdict(lambda: collections.deque(maxlen=STAGES[stage_i].gate_episodes))
+    # Same games with more detail, for the dashboard (not used for gating).
+    history: dict[str, collections.deque] = collections.defaultdict(lambda: collections.deque(maxlen=200))
     batch = env.reset()
     t_start = time.time()
     decisions_total = 0
@@ -236,6 +273,8 @@ def main() -> None:
                     mine = c.get(me, 0)
                     rank = 1 + sum(1 for h, v in c.items() if h != me and v > mine)
                     results[spec.opponents].append((ep["winner"] in ep["agentHouses"], me, mine, rank))
+                    history[spec.opponents].append({"won": ep["winner"] in ep["agentHouses"], "house": me, "castles": mine,
+                                                    "rank": rank, "turn": ep["turn"], "m": ep.get("metrics") or {}})
                     if ep.get("rewardParts"):
                         parts_acc.append(ep["rewardParts"])
                 if ep and not ep["truncated"] and ep.get("metrics"):
@@ -296,6 +335,8 @@ def main() -> None:
                  "parts": {k: round(float(np.mean([p[k] for p in parts_acc])), 4) for k in parts_acc[0]} if parts_acc else {}}
         parts_acc = []
         entry["play"] = play_quality(metrics_acc)
+        entry["gate"] = stage.gate_opponents
+        entry["games"] = {opp: game_summary(list(d)) for opp, d in history.items()}
         metrics_acc = []
         log.write(json.dumps(entry) + "\n"); log.flush()
         if update % 5 == 0 or update == 1:

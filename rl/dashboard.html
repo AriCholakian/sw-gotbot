@@ -35,6 +35,26 @@ h2{font-size:15px;margin:0 0 8px;font-weight:600}
 .tip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
 pre{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .empty{color:var(--muted);font-size:13px;padding:6px 0}
+.chart h3 .i{display:inline-block;width:15px;height:15px;border-radius:50%;border:1px solid var(--axis);color:var(--muted);font-size:10px;line-height:13px;text-align:center;margin-left:6px;cursor:help;font-weight:600}
+.secsub{color:var(--muted);font-size:12px;margin:-4px 0 10px;max-width:90ch}
+.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:12px;margin-bottom:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.panel h3{margin:0 0 6px;font-size:13px;font-weight:600}
+.rk{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:6px 10px;align-items:center;font-size:12px}
+.rk .nm{overflow-wrap:anywhere;display:flex;gap:6px;align-items:center}
+.rk .nm i{width:9px;height:9px;border-radius:50%;flex:none}
+.bar{display:flex;height:20px;border-radius:4px;overflow:hidden}
+.bar span{display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:600}
+td b{font-weight:600}
+td.good{color:var(--live)}
+details>summary{cursor:pointer;font-size:14px;font-weight:600;margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -44,14 +64,18 @@ pre{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:
   <div class="controls">
     <label>x axis <select id="xaxis"><option value="hours">hours</option><option value="update">update</option></select></label>
     <label>opponent metric <select id="metric"><option value="castles">castles at game end</option><option value="win">win %</option><option value="rank">mean rank</option></select></label>
+    <label>game stats vs <select id="gamesopp"><option value="current">current rung</option></select></label>
     <label>smoothing <select id="smooth"><option value="0">off</option><option value="0.8" selected>light</option><option value="0.95">heavy</option></select></label>
   </div>
 </header>
 <main>
   <section><h2>Runs</h2><div class="runs" id="runs"></div></section>
   <section><h2>Against each opponent lineup</h2><div class="sub" style="color:var(--muted);font-size:12px;margin:-4px 0 8px">One agent seat, rolling last 200 games. Logged values lean low: short, losing games finish first.</div><div class="grid" id="opp"></div></section>
-  <section><h2>Training health</h2><div class="grid" id="health"></div></section>
-  <section><h2>Reward terms per game</h2><div class="grid" id="parts"></div></section>
+  <section><h2>How its games went</h2><div class="secsub" id="gamessub"></div>
+    <div class="tables"><div class="panel"><h3>Where it finished</h3><div id="ranks"></div></div><div class="panel"><h3>By house</h3><div class="scroll" id="houses"></div></div></div>
+    <div class="grid" id="games"></div></section>
+  <section><h2>Training health</h2><div class="secsub">Is the learning itself working? Hover the ⓘ on a chart for what healthy looks like.</div><div class="grid" id="health"></div></section>
+  <section><details><summary>More diagnostics and reward terms</summary><div class="grid" id="health2"></div><h2 style="margin-top:16px">Reward terms per game</h2><div class="secsub">The pieces of the reward the agent received, summed per game. With rank reward on, "terminal" (win bonus plus finishing place) is what it is really optimising.</div><div class="grid" id="parts"></div></details></section>
   <section><h2>Driver log <select id="outsel"></select></h2><pre id="out"></pre></section>
 </main>
 <script>
@@ -124,7 +148,7 @@ function renderRuns() {
     const age = S.now - r.mtime;
     if (r.pid && age > 180) { state.className = 'stale'; state.textContent = `no log for ${ago(r.mtime)}`; }
     const cfg = r.config || {};
-    const cfgTxt = [cfg.curriculum, cfg.rank_reward ? `rank ${cfg.rank_reward}` : '', cfg.mid_shaping ? `mid ${cfg.mid_shaping}` : ''].filter(Boolean).join(', ');
+    const cfgTxt = [cfg.curriculum, cfg.rank_reward ? `rank ${cfg.rank_reward}` : '', cfg.mid_shaping ? `mid ${cfg.mid_shaping}` : '', cfg.order_mode && cfg.order_mode !== 'fixed' ? `orders: ${cfg.order_mode}` : ''].filter(Boolean).join(', ');
     meta.append(state, last ? ` · update ${last.update} · ${last.stage} · ${last.hours.toFixed(2)} h · ${ago(r.mtime)} ago` : ` · last write ${ago(r.mtime)} ago`,
       cfgTxt ? ` · ${cfgTxt}` : '');
     el.append(cb, sw, nm, meta);
@@ -147,6 +171,7 @@ function series(run, get) {
 function chart(title, sub, lines, opt = {}) {
   const box = document.createElement('div'); box.className = 'chart';
   const h = document.createElement('h3'); h.textContent = title; box.appendChild(h);
+  if (opt.info) { const i = document.createElement('span'); i.className = 'i'; i.textContent = 'i'; i.title = opt.info; h.appendChild(i); }
   if (sub) { const s = document.createElement('div'); s.className = 'sub'; s.textContent = sub; box.appendChild(s); }
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg'); box.appendChild(svg);
@@ -224,15 +249,107 @@ function render() {
   $('opp').replaceChildren(...(oppList.length ? oppList.map((o) => chart(oppName(o), o,
     runLines(getOpp(o)), {...oppOpt, refs: metric === 'castles' ? (o === 'pool' ? [{y: 3.1, label: 'SmartBot seat'}, {y: 1.19, label: 'SimpleBot seat'}] : []) : oppOpt.refs}))
     : [Object.assign(document.createElement('div'), {className: 'empty', textContent: 'select a run'})]));
-  const H = [['Policy entropy', 'ent', {}], ['Approx. KL per update', 'kl', {}], ['Clip fraction', 'clipfrac', {}], ['Value loss', 'v', {}],
-    ['Gradient norm', 'gradnorm', {}], ['Decisions per second', 'dps', {fmt: (v) => v.toFixed(0)}], ['Skipped optimizer steps', 'skipped', {yMin: 0}],
-    ['Midgame shaping weight', 'mid', {yMin: 0}]];
-  $('health').replaceChildren(...H.map(([t, k, o]) => chart(t, '', runLines((e) => e[k]), o)));
+  renderGames();
+  const H = [
+    ['Policy entropy', 'ent', 'How random its choices still are', {info: 'Average uncertainty of its choices (natural log units). Starts near 2 (close to random among legal moves) and should fall slowly as it learns. A crash towards 0 within minutes means it stopped exploring; flat at the start means it is not learning.'}],
+    ['Value loss', 'v', 'How badly it predicts its own results', {info: 'Error of the critic, which predicts how a game will end from the current position. It is what tells good moves from bad ones, so it should stay small and steady. Spikes are normal right after a promotion to harder opponents.'}],
+    ['Policy change per update (KL)', 'kl', 'How much one update changed its play', {info: 'Approximate KL divergence between the policy before and after an update. Healthy: about 0.005 to 0.03. Much higher means updates are too big and training can become unstable; near 0 means it has stopped changing.'}],
+    ['Decisions per second', 'dps', 'Training speed', {fmt: (v) => v.toFixed(0), info: 'Network decisions collected per second across all games. Drops when the machine is busy or games get longer.'}],
+  ];
+  const H2 = [
+    ['Clip fraction', 'clipfrac', 'Share of moves where PPO capped the update', {info: 'PPO limits how far one update can push a choice. Typical: 0.05 to 0.2. High values go with high KL.'}],
+    ['Gradient norm', 'gradnorm', 'Size of the raw weight update', {info: 'Clipped at 0.5. Persistent large values or sudden jumps point to unstable training.'}],
+    ['Skipped optimizer steps', 'skipped', 'Updates thrown away because of overflow', {yMin: 0, info: 'Should stay at 0. Non-zero means numerical overflow (this is what silently broke overnight run 1 with fp16).'}],
+    ['Midgame shaping weight', 'mid', 'Scale of the midgame reward hints', {yMin: 0, info: 'Only used by runs with --mid-shaping; it is annealed to 0 during the run.'}],
+  ];
+  const mk = ([t, k, sub, o]) => chart(t, sub, runLines((e) => e[k]), o);
+  $('health').replaceChildren(...H.map(mk));
+  $('health2').replaceChildren(...H2.map(mk));
   const P = [['Castle shaping', 'castle'], ['Midgame potential', 'potential'], ['Battles', 'battle'], ['Terminal (win + rank)', 'terminal']];
   $('parts').replaceChildren(...P.map(([t, k]) => chart(t, 'sum per game, averaged over games ending in the update', runLines((e) => e.parts ? e.parts[k] : undefined))));
 }
 
-['xaxis', 'metric', 'smooth'].forEach((id) => $(id).addEventListener('change', render));
+// ---------------------------------------------------------------- game stats
+
+const HOUSES = ['baratheon', 'greyjoy', 'lannister', 'martell', 'stark', 'tyrell'];
+const RANK_COLORS = ['#15803d', '#4ea86a', '#94c9a3', '#e3b7a5', '#d9784f', '#b9381b'];
+const stageGate = (e) => e.gate || (/mix(\d)/.exec(e.stage || '') ? `mix:${/mix(\d)/.exec(e.stage)[1]}` : null);
+function gameOpp(e) { const v = $('gamesopp').value; return v === 'current' ? stageGate(e) : v; }
+const gstat = (get) => (e) => { const g = e.games?.[gameOpp(e)]; if (!g || g.n < 20) return undefined; const v = get(g); return v == null ? null : v; };
+const pct = (v) => v.toFixed(0) + '%';
+
+function latestGames(run) {
+  const es = S.runs[run]?.entries || [];
+  for (let i = es.length - 1; i >= 0; i--) { const opp = gameOpp(es[i]); const g = es[i].games?.[opp]; if (g && g.n) return [g, opp]; }
+  return [null, null];
+}
+
+function renderGames() {
+  // lineups available in the game stats
+  const opps = new Set();
+  [...S.selected].forEach((r) => (S.runs[r]?.entries || []).forEach((e) => Object.keys(e.games || {}).forEach((o) => opps.add(o))));
+  const sel = $('gamesopp'), keep = sel.value;
+  const want = ['current', ...[...opps].sort((a, b) => (OPP_ORDER.indexOf(a) + 99) % 99 - (OPP_ORDER.indexOf(b) + 99) % 99)];
+  if ([...sel.options].map((o) => o.value).join() !== want.join()) {
+    sel.replaceChildren(...want.map((o) => new Option(o === 'current' ? 'current rung' : oppName(o), o)));
+    sel.value = want.includes(keep) ? keep : 'current';
+  }
+  $('gamessub').textContent = (sel.value === 'current'
+    ? 'Games with one agent seat against the lineup it is currently training on (the ladder rung), last 200 games at each point. Lines restart in character after a promotion because the opponents changed.'
+    : `Games with one agent seat against ${oppName(sel.value)}, last 200 games at each point.`) + ' Runs from before these stats were logged show no data.';
+
+  const runs = [...S.selected].filter((r) => S.runs[r]);
+  const rk = document.createElement('div'); rk.className = 'rk';
+  let any = false;
+  runs.forEach((r) => {
+    const [g, opp] = latestGames(r); if (!g) return; any = true;
+    const nm = document.createElement('div'); nm.className = 'nm';
+    const dot = document.createElement('i'); dot.style.background = S.colors[r];
+    nm.append(dot, `${r.split('/').pop()} · ${opp ? oppName(opp) : ''}`);
+    const bar = document.createElement('div'); bar.className = 'bar';
+    g.rank_hist.forEach((p, i) => { const sp = document.createElement('span'); sp.style.width = (100 * p) + '%'; sp.style.background = RANK_COLORS[i]; sp.title = `${['1st', '2nd', '3rd', '4th', '5th', '6th'][i]}: ${(100 * p).toFixed(0)}%`; if (p >= 0.07) sp.textContent = (100 * p).toFixed(0) + '%'; bar.appendChild(sp); });
+    rk.append(nm, bar);
+  });
+  const legend = document.createElement('div'); legend.className = 'legend';
+  ['1st (win)', '2nd', '3rd', '4th', '5th', '6th'].forEach((t, i) => { const s = document.createElement('span'); const k = document.createElement('i'); k.style.background = RANK_COLORS[i]; s.append(k, t); legend.appendChild(s); });
+  $('ranks').replaceChildren(...(any ? [rk, legend] : [Object.assign(document.createElement('div'), {className: 'empty', textContent: 'no game stats yet'})]));
+
+  const tbl = document.createElement('table');
+  tbl.innerHTML = `<thead><tr><th>run</th>${HOUSES.map((h) => `<th>${h[0].toUpperCase() + h.slice(1)}</th>`).join('')}</tr></thead>`;
+  const tb = document.createElement('tbody');
+  runs.forEach((r) => {
+    const [g] = latestGames(r); if (!g) return;
+    const tr = document.createElement('tr');
+    const td0 = document.createElement('td'); td0.textContent = r.split('/').pop(); tr.appendChild(td0);
+    HOUSES.forEach((h) => {
+      const td = document.createElement('td'); const v = g.houses?.[h];
+      if (v && v[1]) { const w = 100 * v[0] / v[1]; td.innerHTML = `<b>${w.toFixed(0)}%</b> · ${v[2].toFixed(1)}c <span style="color:var(--muted)">(${v[1]})</span>`; if (w > 100 / 6) td.className = 'good'; td.title = `${v[0]} wins in ${v[1]} games, ${v[2]} castles on average`; }
+      else td.textContent = '–';
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  });
+  tbl.appendChild(tb);
+  $('houses').replaceChildren(...(tb.children.length ? [tbl, Object.assign(document.createElement('div'), {className: 'legend', textContent: 'win % · average castles at game end (games). Green = above the 1-in-6 chance level.'})] : [Object.assign(document.createElement('div'), {className: 'empty', textContent: 'no game stats yet'})]));
+
+  const G = [
+    ['Round the game ended', (g) => g.turn, 'Average; 10 means it went the distance', {yMin: 1, yMax: 10, info: 'A game ends after round 10, or as soon as someone holds 7 castles.'}],
+    ['Games ended early', (g) => 100 * g.early, 'Someone reached 7 castles before round 10', {yMin: 0, yMax: 100, fmt: pct, info: 'Includes early wins by the agent and by opponents. Rising together with the win rate means the agent is winning outright.'}],
+    ['Battles per game', (g) => g.battles, 'Fights it was in, attacking or defending', {yMin: 0}],
+    ['Battles won', (g) => g.battle_win == null ? null : 100 * g.battle_win, 'Share of its fights that it won', {yMin: 0, yMax: 100, fmt: pct, refs: [{y: 50, label: 'even'}]}],
+    ['Attacks per game', (g) => g.attacks, 'Marches into an occupied region', {yMin: 0}],
+    ['Attacks with support next door', (g) => g.attacks_supported == null ? null : 100 * g.attacks_supported, 'One of its support orders was adjacent to the target', {yMin: 0, yMax: 100, fmt: pct, info: 'Only counts its own support orders, placed before the attack.'}],
+    ['Supports that were useful', (g) => g.supports_useful == null ? null : 100 * g.supports_useful, 'Next to a fight that round, or to its own march', {yMin: 0, yMax: 100, fmt: pct, info: 'A support order only helps fights in adjacent regions. Low values mean support orders placed where nothing happens.'}],
+    ['Unused star orders per round', (g) => g.wasted_stars, 'Stars it could have used by upgrading a placed order', {yMin: 0, info: 'Star orders are strictly better versions of plain orders, limited by the King\'s Court position. This counts stars it left unused although a placed plain order of the same type could have taken one.'}],
+    ['March moves dropped', (g) => g.march_trims == null ? null : 100 * g.march_trims, 'Marches where its combined move was invalid', {yMin: 0, yMax: 5, fmt: (v) => v.toFixed(1) + '%', info: 'Units choose destinations one at a time; if the combination is illegal the last moves are dropped and those units stay.'}],
+    ['Supply at game end', (g) => g.end_supply, 'Supply track level (0 to 6)', {yMin: 0, yMax: 6}],
+    ['Power tokens at game end', (g) => g.end_power, 'Unspent power tokens in hand', {yMin: 0}],
+    ['Units at game end', (g) => g.end_units, 'Footmen, knights, siege engines and ships on the board', {yMin: 0}],
+  ];
+  $('games').replaceChildren(...G.map(([t, get, sub, o]) => chart(t, sub, runLines(gstat(get)), o)));
+}
+
+['xaxis', 'metric', 'smooth', 'gamesopp'].forEach((id) => $(id).addEventListener('change', render));
 $('outsel').addEventListener('change', refresh);
 let resizeT; window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(render, 150); });
 refresh();

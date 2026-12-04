@@ -67,7 +67,7 @@ def list_runs() -> dict:
         except (OSError, ValueError):
             pass
         runs.append({"run": rel, "mtime": st.st_mtime, "size": st.st_size, "pid": live.get(rel),
-                     "config": {k: cfg[k] for k in ("curriculum", "rank_reward", "mid_shaping", "lr", "total_hours", "d_model", "layers") if k in cfg}})
+                     "config": {k: cfg[k] for k in ("curriculum", "rank_reward", "mid_shaping", "order_mode", "lr", "total_hours", "d_model", "layers") if k in cfg}})
     outs = sorted((p.stem for p in RUNS.glob("*.out")), key=lambda n: -(RUNS / f"{n}.out").stat().st_mtime)
     return {"now": time.time(), "runs": runs, "outs": outs}
 

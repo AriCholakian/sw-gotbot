@@ -110,8 +110,11 @@ export interface EpisodeInfo {
  *   attacksSupported ... of those, with one of its support orders next to the attacked region
  *   marches         march orders it resolved
  *   marchTrims      ... where the combined move was invalid and trailing moves were dropped
+ *   battlesWon/Lost combats it fought as attacker or defender
+ *   endSupply/endPower/endUnits  supply level, power tokens in hand and units on the board at game end
  */
-export const METRIC_KEYS = ["planning", "wastedStars", "supports", "supportsUseful", "attacks", "attacksSupported", "marches", "marchTrims"];
+export const METRIC_KEYS = ["planning", "wastedStars", "supports", "supportsUseful", "attacks", "attacksSupported", "marches", "marchTrims",
+    "battlesWon", "battlesLost", "endSupply", "endPower", "endUnits"];
 
 /** Placeholder controller registered for agent seats (the env decides for them). */
 class AgentSeat implements BotController {
@@ -400,7 +403,10 @@ export class AgotEnv {
             }
             else if (d.type === "combat-result" && this.pendingAttack) {
                 for (const h of [this.pendingAttack.attacker, this.pendingAttack.defender]) {
-                    if (h && this.parts.has(h)) this.addReward(h, "battle", this.cfg.midShaping * BATTLE_REWARD * (d.winner === h ? 1 : -1));
+                    if (h && this.parts.has(h)) {
+                        this.addReward(h, "battle", this.cfg.midShaping * BATTLE_REWARD * (d.winner === h ? 1 : -1));
+                        this.metric(h, d.winner === h ? "battlesWon" : "battlesLost");
+                    }
                 }
                 this.pendingAttack = null;
             }
@@ -448,6 +454,14 @@ export class AgotEnv {
         const n = Math.max(1, this.agentHouses.length);
         const rewardParts: RewardParts = { castle: 0, potential: 0, battle: 0, terminal: 0 };
         for (const p of this.parts.values()) for (const k of Object.keys(rewardParts) as (keyof RewardParts)[]) rewardParts[k] += p[k] / n;
+        if (ingame) {
+            for (const h of this.agentHouses) {
+                const house = ingame.game.houses.get(h);
+                this.metric(h, "endSupply", house.supplyLevel);
+                this.metric(h, "endPower", house.powerTokens);
+                this.metric(h, "endUnits", _.sum(ingame.world.regions.values.map((r) => r.units.values.filter((u) => u.allegiance === house).length)));
+            }
+        }
         const metrics: Record<string, number> = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]));
         for (const m of this.metrics.values()) for (const k of METRIC_KEYS) metrics[k] += m[k] / n;
         this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles, rewardParts, metrics };

@@ -199,11 +199,12 @@ export class AgotEnv {
         this.run(() => {
             if (this.episodeDone || !this.builder) throw new Error("step() without a pending decision");
             this.decisions++;
-            if (this.builder.apply(action)) {
+            // If the rest of the decision is forced, skipForcedSteps completes it and the
+            // game must be advanced too (otherwise the env sits with no decision and no
+            // finished episode, and the server silently starts a new game).
+            if (this.builder.apply(action) || this.skipForcedSteps()) {
                 this.builder = null;
                 this.advance();
-            } else {
-                this.skipForcedSteps();
             }
         });
     }

@@ -64,6 +64,10 @@ import ConsolidatePowerOrderType from "../../common/ingame-game-state/game-data-
 import RaidOrderType from "../../common/ingame-game-state/game-data-structure/order-types/RaidOrderType";
 import { F, G, GF, HOUSE_IDS, Kind, Layout, MAX_BID, MAX_CARDS, N_ORDERS, N_SLOTS, RF, SLOT, SLOT_SIZE, makeLayout } from "./spaces";
 
+/** How the network places orders: "fixed" = regions in alphabetical order; "choose" = it picks the
+ *  next region each time; "intent" = it first picks a target region (or none), then as "choose". */
+export type OrderMode = "fixed" | "choose" | "intent";
+
 export interface EnvConfig {
     agentSeats: number;        // how many of the 6 seats the agent controls
     opponents: string;         // lineup name; its first (6 - agentSeats) bots fill the other seats
@@ -75,10 +79,11 @@ export interface EnvConfig {
     maxStepsPerGame: number;   // safety cap on engine actions per game
     agentHouse: string;        // "" = random house for the (first) agent seat, "rotate" = cycle through all six, or a house id
     exportDir: string;         // if set, every finished game is saved there for the web UI (see exportGame)
+    orderMode: OrderMode;
 }
 
 export const DEFAULT_ENV_CONFIG: EnvConfig = {
-    agentSeats: 1, opponents: "pool", castleShaping: 0.1, winReward: 1, rankReward: 0, midShaping: 0, seed: 1, maxStepsPerGame: 20000, agentHouse: "", exportDir: "",
+    agentSeats: 1, opponents: "pool", castleShaping: 0.1, winReward: 1, rankReward: 0, midShaping: 0, seed: 1, maxStepsPerGame: 20000, agentHouse: "", exportDir: "", orderMode: "fixed",
 };
 
 /** Weights inside the midgame potential (each feature is roughly 0..1; a castle is worth castleShaping = 0.1). */
@@ -92,7 +97,21 @@ export interface EpisodeInfo {
     winner: string | null; turn: number; agentHouses: string[]; truncated: boolean; decisions: number;
     castles: Record<string, number>;
     rewardParts: RewardParts; // summed over the game, averaged over agent seats
+    metrics: Record<string, number>; // play-quality counters (see METRIC_KEYS), summed over the game, averaged over agent seats
 }
+
+/**
+ * Play-quality counters per agent seat:
+ *   planning        planning phases where the network placed orders
+ *   wastedStars     star orders it could have used by upgrading a placed plain order of the same type, but didn't
+ *   supports        its support orders on the board at the start of an action phase
+ *   supportsUseful  ... of those, next to a region that was attacked that round or holds its own march order
+ *   attacks         its attacks (marches into a fight)
+ *   attacksSupported ... of those, with one of its support orders next to the attacked region
+ *   marches         march orders it resolved
+ *   marchTrims      ... where the combined move was invalid and trailing moves were dropped
+ */
+export const METRIC_KEYS = ["planning", "wastedStars", "supports", "supportsUseful", "attacks", "attacksSupported", "marches", "marchTrims"];
 
 /** Placeholder controller registered for agent seats (the env decides for them). */
 class AgentSeat implements BotController {
@@ -140,6 +159,12 @@ export class AgotEnv {
     episodeDone = false;
     private gamesStarted = 0;
     lastEpisode: EpisodeInfo | null = null;
+    private intents = new Map<string, Region | null>();          // agent house -> intended target (orderMode "intent")
+    private metrics = new Map<string, Record<string, number>>(); // agent house -> counters
+    private reachCache: { key: string; byHouse: Map<House, { flags: Uint8Array; units: Float32Array }> } | null = null;
+    private snapTurn = -1;                                        // action phase whose orders are snapshotted
+    private snap = new Map<string, { supports: Region[]; marches: Set<Region> }>();
+    private fights = new Set<string>();                           // regions attacked in the snapshotted action phase
 
     constructor(cfg: Partial<EnvConfig> = {}) {
         this.cfg = { ...DEFAULT_ENV_CONFIG, ...cfg };
@@ -185,6 +210,12 @@ export class AgotEnv {
             this.parts = new Map(this.agentHouses.map((h) => [h, { castle: 0, potential: 0, battle: 0, terminal: 0 }]));
             this.logIndex = 0;
             this.pendingAttack = null;
+            this.intents.clear();
+            this.metrics = new Map(this.agentHouses.map((h) => [h, Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]))]));
+            this.reachCache = null;
+            this.snapTurn = -1;
+            this.snap.clear();
+            this.fights.clear();
             this.builder = null;
             this.actingUser = null;
             this.engineSteps = 0;
@@ -247,6 +278,8 @@ export class AgotEnv {
                 return this.finish(false);
             }
             if (this.engineSteps++ > this.cfg.maxStepsPerGame || noProgress >= 5) return this.finish(true);
+
+            if (ingame.childGameState instanceof ActionGameState && this.snapTurn !== ingame.game.turn) this.snapshotOrders();
 
             let waiting: User[];
             try {
@@ -355,7 +388,16 @@ export class AgotEnv {
         const logs = this.entireGame.ingameGameState!.gameLogManager.logs;
         for (; this.logIndex < logs.length; this.logIndex++) {
             const d: any = logs[this.logIndex].data;
-            if (d.type === "attack") this.pendingAttack = { attacker: d.attacker, defender: d.attacked ?? null };
+            if (d.type === "attack") {
+                this.pendingAttack = { attacker: d.attacker, defender: d.attacked ?? null };
+                this.fights.add(d.attackedRegion);
+                const mine = this.snap.get(d.attacker);
+                if (mine) {
+                    this.metric(d.attacker, "attacks");
+                    const target = this.game.world.regions.tryGet(d.attackedRegion, null);
+                    if (target && mine.supports.some((r) => this.game.world.getNeighbouringRegions(r).includes(target))) this.metric(d.attacker, "attacksSupported");
+                }
+            }
             else if (d.type === "combat-result" && this.pendingAttack) {
                 for (const h of [this.pendingAttack.attacker, this.pendingAttack.defender]) {
                     if (h && this.parts.has(h)) this.addReward(h, "battle", this.cfg.midShaping * BATTLE_REWARD * (d.winner === h ? 1 : -1));
@@ -389,6 +431,7 @@ export class AgotEnv {
 
     private finish(truncated: boolean): void {
         this.accrueShaping();
+        this.finalizeSupports();
         const ingame = this.entireGame.ingameGameState;
         const ended = ingame?.childGameState instanceof GameEndedGameState ? (ingame.childGameState as GameEndedGameState) : null;
         const winner = ended ? ended.winner.id : null;
@@ -405,7 +448,9 @@ export class AgotEnv {
         const n = Math.max(1, this.agentHouses.length);
         const rewardParts: RewardParts = { castle: 0, potential: 0, battle: 0, terminal: 0 };
         for (const p of this.parts.values()) for (const k of Object.keys(rewardParts) as (keyof RewardParts)[]) rewardParts[k] += p[k] / n;
-        this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles, rewardParts };
+        const metrics: Record<string, number> = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]));
+        for (const m of this.metrics.values()) for (const k of METRIC_KEYS) metrics[k] += m[k] / n;
+        this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles, rewardParts, metrics };
         if (this.cfg.exportDir && ingame) this.exportGame(this.lastEpisode);
         this.builder = null;
         this.actingUser = null;
@@ -429,6 +474,94 @@ export class AgotEnv {
         fs.appendFileSync(path.join(this.cfg.exportDir, "index.jsonl"), JSON.stringify({ file, ...ep }) + "\n");
     }
 
+    // ------------------------------------------------------------------ play-quality metrics
+
+    metric(house: string, key: string, n = 1): void {
+        const m = this.metrics.get(house);
+        if (m) m[key] += n;
+    }
+
+    setIntent(house: string, region: Region | null): void {
+        this.intents.set(house, region);
+    }
+
+    /** At the start of an action phase: remember the agent seats' support and march orders. */
+    private snapshotOrders(): void {
+        this.accrueBattles();   // attacks logged so far belong to the previous action phase
+        this.finalizeSupports();
+        const ingame = this.entireGame.ingameGameState!;
+        const board = (ingame.childGameState as ActionGameState).ordersOnBoard;
+        this.snapTurn = ingame.game.turn;
+        for (const h of this.agentHouses) {
+            const supports: Region[] = [], marches = new Set<Region>();
+            for (const [r, o] of board.entries) {
+                if (r.getController()?.id !== h) continue;
+                if (o.type instanceof SupportOrderType) supports.push(r);
+                else if (o.type instanceof MarchOrderType) marches.add(r);
+            }
+            this.snap.set(h, { supports, marches });
+            this.metric(h, "supports", supports.length);
+        }
+    }
+
+    /** Count the snapshotted support orders that had a fight or an own march next to them. */
+    private finalizeSupports(): void {
+        const world = this.game.world;
+        for (const [h, s] of this.snap.entries()) {
+            const useful = s.supports.filter((r) => world.getNeighbouringRegions(r).some((n) => this.fights.has(n.id) || s.marches.has(n)));
+            this.metric(h, "supportsUseful", useful.length);
+        }
+        this.snap.clear();
+        this.fights.clear();
+    }
+
+    /** When the network finishes placing orders: star orders it left unused although it could have upgraded a placed order. */
+    recordPlanning(house: House, state: PlaceOrdersGameState): void {
+        this.metric(house.id, "planning");
+        const allowed = this.game.getAllowedCountOfStarredOrders(house);
+        const mine = state.placedOrders.entries.filter(([r, o]) => o && r.getController() === house) as [Region, Order][];
+        const starsLeft = allowed - mine.filter(([, o]) => o.type.starred).length;
+        if (starsLeft <= 0) return;
+        const restrictions = state.planningGameState.planningRestrictions;
+        const upgrades = state.getAvailableOrders(house).filter((s) => s.type.starred && mine.some(([r, o]) =>
+            !o.type.starred && o.type.constructor === s.type.constructor && !this.game.isOrderRestricted(r, s, restrictions, true)));
+        this.metric(house.id, "wastedStars", Math.min(starsLeft, upgrades.length));
+    }
+
+    /**
+     * Where each house's armies could march right now (ship transport included), and how many
+     * units could get there. Recomputed only when the game log grows (units only move with a log entry).
+     */
+    private reach(): Map<House, { flags: Uint8Array; units: Float32Array }> {
+        const ingame = this.entireGame.ingameGameState!;
+        const key = `${ingame.game.turn}:${ingame.gameLogManager.logs.length}`;
+        if (this.reachCache && this.reachCache.key === key) return this.reachCache.byHouse;
+        const world = ingame.world, L = this.layout;
+        const byHouse = new Map<House, { flags: Uint8Array; units: Float32Array }>();
+        for (const h of ingame.game.houses.values) byHouse.set(h, { flags: new Uint8Array(L.R), units: new Float32Array(L.R) });
+        for (const r of world.regions.values) {
+            if (r.units.size === 0) continue;
+            const owner = r.units.values[0].allegiance;
+            const entry = byHouse.get(owner);
+            if (!entry) continue;
+            for (const army of _.values(_.groupBy(r.units.values, (u) => u.type.walksOn))) {
+                let targets: Region[] = [];
+                try {
+                    targets = world.getReachableRegions(r, owner, army);
+                } catch {
+                    continue;
+                }
+                for (const t of targets) {
+                    const i = L.regionIndex.get(t.id)!;
+                    entry.flags[i] = 1;
+                    entry.units[i] += army.length;
+                }
+            }
+        }
+        this.reachCache = { key, byHouse };
+        return byHouse;
+    }
+
     // ------------------------------------------------------------------ builders
 
     private makeBuilder(user: User): Builder | null {
@@ -438,7 +571,8 @@ export class AgotEnv {
         const leaf = eg.leafState;
         if (leaf instanceof PlaceOrdersGameState) {
             const regions = leaf.getPossibleRegionsForOrders(house).filter((r) => !leaf.placedOrders.has(r));
-            return new OrdersBuilder(this, user, house, leaf, this.sortRegions(regions));
+            if (regions.length === 0) return null;
+            return new OrdersBuilder(this, user, house, leaf, this.sortRegions(regions), this.cfg.orderMode);
         }
         if (leaf instanceof ResolveSingleMarchOrderGameState && leaf.house === house) {
             return new MarchBuilder(this, user, house, leaf);
@@ -498,6 +632,8 @@ export class AgotEnv {
         const combat = eg.hasChildGameState(CombatGameState) ? eg.getChildGameState<CombatGameState>(CombatGameState) : null;
         const context = b.contextRegion();
         const targets = new Set(b.marchTargets());
+        const reach = this.reach();
+        const intent = this.intents.get(me.id) ?? null;
 
         for (let i = 0; i < L.R; i++) {
             const r = world.regions.get(L.regionIds[i]);
@@ -533,6 +669,16 @@ export class AgotEnv {
             if (targets.has(r)) obs[o + RF.MARCH_TARGET] = 1;
             if (combat && r === combat.attackingRegion) obs[o + RF.COMBAT_ATTACK] = 1;
             if (combat && r === combat.defendingRegion) obs[o + RF.COMBAT_DEFEND] = 1;
+            let enemyMost = 0;
+            for (const [h, e] of reach.entries()) {
+                if (!e.flags[i]) continue;
+                const s = this.slotOf(me, h);
+                obs[o + RF.REACH + s] = 1;
+                if (s === 0) obs[o + RF.REACH_MINE] = e.units[i] / 8;
+                else enemyMost = Math.max(enemyMost, e.units[i]);
+            }
+            obs[o + RF.REACH_ENEMY] = enemyMost / 8;
+            if (intent === r) obs[o + RF.INTENT] = 1;
         }
 
         const g = L.R * F;
@@ -581,6 +727,19 @@ export class AgotEnv {
         }
         obs[g + GF.VSB] = game.valyrianSteelBladeHolder === me ? 1 : 0;
         obs[g + GF.VSB + 1] = game.valyrianSteelBladeUsed ? 1 : 0;
+        // Every house's cards by identity (same index as the CARD action: the house's card ids, sorted).
+        for (const h of game.houses.values) {
+            const base = g + GF.CARDS_HELD + HOUSE_IDS.indexOf(h.id) * MAX_CARDS;
+            _.sortBy(h.houseCards.keys).slice(0, MAX_CARDS).forEach((id, k) => {
+                if (h.houseCards.get(id).state === HouseCardState.AVAILABLE) obs[base + k] = 1;
+            });
+        }
+        if (eg.hasChildGameState(PlaceOrdersGameState)) {
+            const po = eg.getChildGameState<PlaceOrdersGameState>(PlaceOrdersGameState);
+            for (const o of po.getAvailableOrders(me)) if (o.id >= 1 && o.id <= N_ORDERS) obs[g + GF.ORDERS_LEFT + o.id - 1] = 1;
+            const placedStars = po.placedOrders.entries.filter(([r, o]) => o && o.type.starred && r.getController() === me).length;
+            obs[g + GF.STARS_LEFT] = Math.max(0, game.getAllowedCountOfStarredOrders(me) - placedStars) / 3;
+        }
     }
 }
 
@@ -588,11 +747,27 @@ const ordersById: Map<number, Order> = new Map(orders.entries);
 
 // ----------------------------------------------------------------------------
 
+/**
+ * Places the agent's orders, one region per step. orderMode "fixed" walks the regions in
+ * alphabetical order; "choose" lets the network pick which region to order next (ORDER_REGION
+ * step, then ORDER step); "intent" first asks for a target region or none (INTENT step), which
+ * is shown in the observation until the next planning phase.
+ */
 class OrdersBuilder implements Builder {
-    private i = 0;
-    constructor(private env: AgotEnv, private user: User, private house: House, private state: PlaceOrdersGameState, private regions: Region[]) {}
-    kind() { return Kind.ORDER; }
-    contextRegion() { return this.regions[this.i] ?? null; }
+    private current: Region | null = null;
+    private needIntent: boolean;
+    constructor(private env: AgotEnv, private user: User, private house: House, private state: PlaceOrdersGameState,
+                private remaining: Region[], private mode: string) {
+        this.needIntent = mode === "intent";
+    }
+    private target(): Region | null {
+        return this.mode === "fixed" ? this.remaining[0] ?? null : this.current;
+    }
+    kind() {
+        if (this.needIntent) return Kind.INTENT;
+        return this.target() ? Kind.ORDER : Kind.ORDER_REGION;
+    }
+    contextRegion() { return this.kind() === Kind.ORDER ? this.target() : null; }
     marchTargets() { return []; }
     unitType() { return null; }
     private legal(region: Region): Order[] {
@@ -603,15 +778,36 @@ class OrdersBuilder implements Builder {
         return free.length ? free : available;
     }
     mask(m: Uint8Array) {
-        const region = this.regions[this.i];
-        if (!region) return;
-        for (const o of this.legal(region)) if (o.id >= 1 && o.id <= N_ORDERS) m[this.env.layout.off.order + o.id - 1] = 1;
+        const L = this.env.layout;
+        const k = this.kind();
+        if (k === Kind.INTENT) {
+            for (let i = 0; i < L.R; i++) m[L.off.region + i] = 1;
+            m[L.off.stay] = 1;
+        } else if (k === Kind.ORDER_REGION) {
+            for (const r of this.remaining) m[L.off.region + L.regionIndex.get(r.id)!] = 1;
+        } else {
+            for (const o of this.legal(this.target()!)) if (o.id >= 1 && o.id <= N_ORDERS) m[L.off.order + o.id - 1] = 1;
+        }
     }
     apply(action: number): boolean {
-        const region = this.regions[this.i];
-        this.env.send(this.user, { type: "place-order", regionId: region.id, orderId: action - this.env.layout.off.order + 1 });
-        this.i++;
-        if (this.i >= this.regions.length || this.state.getAvailableOrders(this.house).length === 0) {
+        const L = this.env.layout;
+        const k = this.kind();
+        const regionOf = (a: number) => this.env.game.world.regions.get(L.regionIds[a - L.off.region]);
+        if (k === Kind.INTENT) {
+            this.env.setIntent(this.house.id, action === L.off.stay ? null : regionOf(action));
+            this.needIntent = false;
+            return false;
+        }
+        if (k === Kind.ORDER_REGION) {
+            this.current = regionOf(action);
+            return false;
+        }
+        const region = this.target()!;
+        this.env.send(this.user, { type: "place-order", regionId: region.id, orderId: action - L.off.order + 1 });
+        this.remaining = this.remaining.filter((r) => r !== region);
+        this.current = null;
+        if (this.remaining.length === 0 || this.state.getAvailableOrders(this.house).length === 0) {
+            this.env.recordPlanning(this.house, this.state);
             this.env.send(this.user, { type: "ready" });
             return true;
         }
@@ -678,6 +874,8 @@ class MarchBuilder implements Builder {
     private finish(leaveToken: boolean): boolean {
         let moves = this.moves;
         while (moves.length > 0 && !this.state.areValidMoves(this.from!, moves)) moves = moves.slice(0, -1);
+        this.env.metric(this.house.id, "marches");
+        if (moves.length < this.moves.length) this.env.metric(this.house.id, "marchTrims");
         this.env.send(this.user, {
             type: "resolve-march-order",
             startingRegionId: this.from!.id,

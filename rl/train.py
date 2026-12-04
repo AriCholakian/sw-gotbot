@@ -23,7 +23,7 @@ import torch
 import torch.nn.functional as F
 
 from agot_rl.envclient import ProcSpec, VecEnv
-from agot_rl.models import AgotPolicy, masked_logits, param_count
+from agot_rl.models import arch_from_spec, build_policy, masked_logits, param_count
 from agot_rl.rollout import RolloutStore
 
 
@@ -103,11 +103,12 @@ class Config:
     mid_shaping: float = 0.0          # midgame potential + battle shaping scale at the start
     anneal_start: float = 0.3         # fraction of the run where mid shaping starts shrinking ...
     anneal_end: float = 0.8           # ... and where it reaches 0
+    order_mode: str = "fixed"         # "fixed" (alphabetical), "choose" (network picks the next region), "intent" (target first)
 
 
 def build_env(cfg: Config, stage: Stage, seed: int, mid: float = 0.0) -> VecEnv:
     specs = [ProcSpec(p.count, envs=cfg.envs_per_proc, agents=p.agents, opponents=p.opponents, shaping=stage.shaping,
-                      rank_reward=cfg.rank_reward, mid_shaping=mid)
+                      rank_reward=cfg.rank_reward, mid_shaping=mid, order_mode=cfg.order_mode)
              for p in stage.procs]
     return VecEnv(specs=specs, seed=seed)
 
@@ -120,6 +121,17 @@ def wilson_lower(k: int, n: int, z: float = 1.96) -> float:
     c = (p + z * z / (2 * n)) / d
     h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
     return c - h
+
+
+def play_quality(eps: list[dict]) -> dict:
+    """Ratios from the env's per-game play-quality counters (see METRIC_KEYS in AgotEnv.ts)."""
+    if not eps:
+        return {}
+    tot = {k: sum(e.get(k, 0) for e in eps) for k in eps[0]}
+    ratio = lambda a, b: round(tot[a] / tot[b], 3) if tot.get(b) else None
+    return {"games": len(eps), "wasted_stars_per_round": ratio("wastedStars", "planning"),
+            "supports_useful": ratio("supportsUseful", "supports"), "attacks_supported": ratio("attacksSupported", "attacks"),
+            "march_trims": ratio("marchTrims", "marches")}
 
 
 def main() -> None:
@@ -141,7 +153,8 @@ def main() -> None:
     cur_mid = cfg.mid_shaping
     env = build_env(cfg, STAGES[stage_i], cfg.seed, cur_mid)
     off = env.spec["offsets"]
-    model = AgotPolicy(env.obs_dim, env.act_dim, region_offset=off["region"], d=cfg.d_model, layers=cfg.layers).to(device)
+    arch = arch_from_spec(env.spec, d=cfg.d_model, layers=cfg.layers)
+    model = build_policy(arch).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, eps=1e-5)
     use_amp = cfg.amp and device.type == "cuda"
     amp_dtype = torch.bfloat16 if use_amp and torch.cuda.is_bf16_supported() else torch.float16
@@ -167,8 +180,7 @@ def main() -> None:
 
     def save(tag: str) -> None:
         torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "update": update, "stage": stage_i,
-                    "arch": {"obs_dim": env.obs_dim, "act_dim": env.act_dim, "region_offset": off["region"],
-                             "d": cfg.d_model, "layers": cfg.layers}}, run / f"{tag}.pt")
+                    "arch": arch}, run / f"{tag}.pt")
 
     deadline = t_start + cfg.total_hours * 3600
     if cfg.stop_at:
@@ -189,6 +201,7 @@ def main() -> None:
         return cfg.mid_shaping * min(1.0, max(0.0, k))
 
     parts_acc: list[dict] = []
+    metrics_acc: list[dict] = []
 
     if use_amp and amp_dtype == torch.float16:
         print("warning: no bf16 on this GPU; fp16 autocast without GradScaler may overflow", flush=True)
@@ -225,6 +238,8 @@ def main() -> None:
                     results[spec.opponents].append((ep["winner"] in ep["agentHouses"], me, mine, rank))
                     if ep.get("rewardParts"):
                         parts_acc.append(ep["rewardParts"])
+                if ep and not ep["truncated"] and ep.get("metrics"):
+                    metrics_acc.append(ep["metrics"])
         collect_s = time.time() - t0
 
         # ---------------- update
@@ -280,6 +295,8 @@ def main() -> None:
                  "mid": round(cur_mid, 4),
                  "parts": {k: round(float(np.mean([p[k] for p in parts_acc])), 4) for k in parts_acc[0]} if parts_acc else {}}
         parts_acc = []
+        entry["play"] = play_quality(metrics_acc)
+        metrics_acc = []
         log.write(json.dumps(entry) + "\n"); log.flush()
         if update % 5 == 0 or update == 1:
             print(json.dumps(entry), flush=True)

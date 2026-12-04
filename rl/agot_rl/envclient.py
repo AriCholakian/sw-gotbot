@@ -31,10 +31,11 @@ class Batch:
 
 class EnvProcess:
     def __init__(self, envs: int = 16, agents: int = 1, opponents: str = "pool", seed: int = 1, shaping: float = 0.1,
-                 rank_reward: float = 0.0, mid_shaping: float = 0.0, agent_house: str = "", export_dir: str = ""):
+                 rank_reward: float = 0.0, mid_shaping: float = 0.0, agent_house: str = "", export_dir: str = "",
+                 order_mode: str = "fixed"):
         args = ["node", str(ENV_SERVER_JS), "--envs", str(envs), "--agents", str(agents),
                 "--opponents", opponents, "--seed", str(seed), "--shaping", str(shaping),
-                "--rank-reward", str(rank_reward), "--mid-shaping", str(mid_shaping)]
+                "--rank-reward", str(rank_reward), "--mid-shaping", str(mid_shaping), "--order-mode", order_mode]
         if agent_house:
             args += ["--agent-house", agent_house]
         if export_dir:
@@ -97,6 +98,7 @@ class ProcSpec:
     mid_shaping: float = 0.0
     agent_house: str = ""   # "", "rotate" or a house id (first agent seat)
     export_dir: str = ""    # save finished games for the web UI
+    order_mode: str = "fixed"  # "fixed" | "choose" | "intent" (see AgotEnv.ts OrderMode)
 
 
 class VecEnv:
@@ -113,7 +115,8 @@ class VecEnv:
                 self.procs.append(EnvProcess(envs=spec.envs, agents=spec.agents, opponents=spec.opponents,
                                              seed=seed + 1000 * i, shaping=spec.shaping,
                                              rank_reward=spec.rank_reward, mid_shaping=spec.mid_shaping,
-                                             agent_house=spec.agent_house, export_dir=spec.export_dir))
+                                             agent_house=spec.agent_house, export_dir=spec.export_dir,
+                                             order_mode=spec.order_mode))
                 self.proc_spec.append(spec)
         self.obs_dim, self.act_dim = self.procs[0].obs_dim, self.procs[0].act_dim
         self.spec = self.procs[0].spec

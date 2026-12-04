@@ -14,7 +14,8 @@ import math
 import torch
 
 from agot_rl.envclient import ProcSpec, VecEnv
-from agot_rl.models import AgotPolicy, masked_logits
+from agot_rl.models import build_policy, masked_logits
+from train import play_quality
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -45,11 +46,14 @@ def main() -> None:
     device = torch.device(args.device)
     ck = torch.load(args.checkpoint, map_location=device)
     a = ck["arch"]
-    model = AgotPolicy(a["obs_dim"], a["act_dim"], a["region_offset"], d=a["d"], layers=a["layers"]).to(device).eval()
+    model = build_policy(a).to(device).eval()
     model.load_state_dict(ck["model"])
 
     env = VecEnv(specs=[ProcSpec(args.procs, envs=args.envs, agents=1, opponents=args.opponents, shaping=0.0,
-                                 agent_house=args.agent_house, export_dir=args.export_dir)], seed=args.seed)
+                                 agent_house=args.agent_house, export_dir=args.export_dir,
+                                 order_mode=a.get("order_mode", "fixed"))], seed=args.seed)
+    if env.obs_dim != a["obs_dim"]:
+        raise SystemExit(f"checkpoint expects obs_dim {a['obs_dim']}, env has {env.obs_dim}: it was trained on another env version")
     batch = env.reset()
     # Every env contributes the same number of games. Taking "the first N games
     # to finish" over-samples short games: an env steps once per agent decision,
@@ -60,6 +64,7 @@ def main() -> None:
     per_house = collections.defaultdict(lambda: [0, 0, 0])  # wins, games, castles
     castles_total, rank_total = 0, 0
     truncated = 0
+    metrics = []
     while min(env_games) < per_env:
         with torch.inference_mode():
             logits, _ = model(torch.from_numpy(batch.obs).to(device))
@@ -72,6 +77,8 @@ def main() -> None:
             env_games[i] += 1
             if ep["truncated"]:
                 truncated += 1
+            if ep.get("metrics") and not ep["truncated"]:
+                metrics.append(ep["metrics"])
             won = ep["winner"] in ep["agentHouses"]
             wins += won
             games += 1
@@ -93,10 +100,13 @@ def main() -> None:
     house_avg_castles = sum(c / n for _, n, c in per_house.values()) / len(per_house)
     house_avg_win = sum(k / n for k, n, _ in per_house.values()) / len(per_house)
     print(f"  house-balanced: win {100*house_avg_win:.1f}%, castles {house_avg_castles:.2f}")
+    play = play_quality(metrics)
+    if play:
+        print("  play quality: " + ", ".join(f"{k} {v}" for k, v in play.items()))
     if args.json:
         import json
         print("JSON " + json.dumps({"checkpoint": args.checkpoint, "opponents": args.opponents, "greedy": args.greedy,
-                                    "games": games, "wins": wins, "houseAvgWin": house_avg_win, "houseAvgCastles": house_avg_castles, "castles": castles_total / games, "rank": rank_total / games,
+                                    "games": games, "wins": wins, "houseAvgWin": house_avg_win, "houseAvgCastles": house_avg_castles, "castles": castles_total / games, "rank": rank_total / games, "play": play,
                                     "perHouse": {h: {"wins": k, "games": n, "castles": c / n} for h, (k, n, c) in per_house.items()}}))
 
 

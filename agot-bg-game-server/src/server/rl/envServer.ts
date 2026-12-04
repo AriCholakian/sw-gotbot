@@ -15,8 +15,8 @@
 // since the last response, and the finished-episode summary when a game ended
 // (that env is then auto-reset, so every env always has a pending decision).
 import "../headless/headlessRuntime"; // must load first: MobX shim + seeded randomness
-import { AgotEnv, EnvConfig, RewardEvent, EpisodeInfo } from "./AgotEnv";
-import { KIND_NAMES } from "./spaces";
+import { AgotEnv, EnvConfig, RewardEvent, EpisodeInfo, OrderMode, METRIC_KEYS } from "./AgotEnv";
+import { F, G, KIND_NAMES, N_BORDER_TYPES, RF, borderTypes } from "./spaces";
 
 const args = process.argv.slice(2);
 const flag = (name: string, dflt: string) => {
@@ -33,7 +33,9 @@ const cfg: Partial<EnvConfig> = {
     midShaping: parseFloat(flag("mid-shaping", "0")),
     agentHouse: flag("agent-house", ""),
     exportDir: flag("export-dir", ""),
+    orderMode: flag("order-mode", "fixed") as OrderMode,
 };
+if (!["fixed", "choose", "intent"].includes(cfg.orderMode!)) throw new Error(`bad --order-mode ${cfg.orderMode}`);
 console.warn = () => {};
 
 const envs = Array.from({ length: K }, (_, i) => new AgotEnv({ ...cfg, seed: baseSeed * 100003 + i }));
@@ -144,6 +146,8 @@ function serve(): void {
                 const L = envs[0].layout;
                 writeFrame(Buffer.from(JSON.stringify({
                     envs: K, obsDim: L.obsDim, actDim: L.actDim, R: L.R, regionIds: L.regionIds, offsets: L.off, kinds: KIND_NAMES,
+                    F, G, contextFeature: RF.CONTEXT, borders: borderTypes(envs[0].game.world, L), nBorderTypes: N_BORDER_TYPES,
+                    orderMode: cfg.orderMode, metricKeys: METRIC_KEYS,
                 })));
             } else if (msg.cmd === "reset") {
                 resetAll();

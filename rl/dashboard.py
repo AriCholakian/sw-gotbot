@@ -7,6 +7,7 @@ Serves dashboard.html and a small JSON API over the runs/ directory:
   /api/runs                   every run (a directory with log.jsonl) + status
   /api/log?run=<r>&since=<n>  log entries from line n on
   /api/out?name=<f>           tail of runs/<f>.out (driver / experiment logs)
+Runs under runs/archive/ are not listed (move finished experiments there to hide them).
 Stdlib only, read-only, bound to localhost.
 """
 from __future__ import annotations
@@ -60,6 +61,8 @@ def list_runs() -> dict:
     runs = []
     for log in sorted(RUNS.rglob("log.jsonl")):
         rel = str(log.parent.relative_to(RUNS))
+        if rel.split("/")[0] == "archive":
+            continue
         st = log.stat()
         cfg = {}
         try:

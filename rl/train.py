@@ -104,6 +104,8 @@ class Config:
     anneal_start: float = 0.3         # fraction of the run where mid shaping starts shrinking ...
     anneal_end: float = 0.8           # ... and where it reaches 0
     order_mode: str = "fixed"         # "fixed" (alphabetical), "choose" (network picks the next region), "intent" (target first)
+    gate_min_win: float = 0.0         # ladder: also require this win rate on the rung before promotion (e.g. 0.25 = 1.5x chance)
+    gate_patience: int = 1            # ladder: the promotion test must pass this many updates in a row
 
 
 def build_env(cfg: Config, stage: Stage, seed: int, mid: float = 0.0) -> VecEnv:
@@ -167,6 +169,16 @@ def game_summary(games: list[dict]) -> dict:
         "end_units": mean(lambda g: g["m"].get("endUnits", 0)),
         "houses": houses,
     }
+
+
+def gate_check(stage: Stage, cfg: Config, k: int, m: int, mean_rank: float | None) -> tuple[bool, str]:
+    """Whether the agent's last games vs the stage's gate lineup pass the promotion test (one update)."""
+    if stage.gate_max_rank is not None:
+        rank_ok = mean_rank is not None and mean_rank <= stage.gate_max_rank
+        win_ok = m > 0 and k / m >= cfg.gate_min_win
+        why = f"mean rank {mean_rank} and {k}/{m} wins over {m} games vs {stage.gate_opponents}"
+        return m >= stage.gate_episodes and rank_ok and win_ok, why
+    return m >= stage.gate_episodes and wilson_lower(k, m) >= stage.gate_win_rate, f"{k}/{m} wins vs {stage.gate_opponents}"
 
 
 def main() -> None:
@@ -239,6 +251,7 @@ def main() -> None:
 
     parts_acc: list[dict] = []
     metrics_acc: list[dict] = []
+    gate_streak = 0
 
     if use_amp and amp_dtype == torch.float16:
         print("warning: no bf16 on this GPU; fp16 autocast without GradScaler may overflow", flush=True)
@@ -355,13 +368,11 @@ def main() -> None:
         gate = stage.gate_opponents
         if gate and gate in win:
             k, m = win[gate]
-            if stage.gate_max_rank is not None:
-                passed = m >= stage.gate_episodes and rank.get(gate, 9) <= stage.gate_max_rank
-                why = f"mean rank {rank.get(gate)} over {m} games vs {gate}"
-            else:
-                passed = m >= stage.gate_episodes and wilson_lower(k, m) >= stage.gate_win_rate
-                why = f"{k}/{m} wins vs {gate}"
-            if passed and stage_i + 1 < len(STAGES):
+            passed, why = gate_check(stage, cfg, k, m, rank.get(gate))
+            gate_streak = gate_streak + 1 if passed else 0
+            if gate_streak >= cfg.gate_patience and stage_i + 1 < len(STAGES):
+                gate_streak = 0
+                why += f", {cfg.gate_patience} update(s) in a row" if cfg.gate_patience > 1 else ""
                 save(f"stage-{stage.name}-done")
                 stage_i += 1
                 print(f"== promoted to stage {STAGES[stage_i].name} after {update} updates ({why})", flush=True)

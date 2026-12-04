@@ -161,7 +161,7 @@ export class AgotEnv {
     lastEpisode: EpisodeInfo | null = null;
     private intents = new Map<string, Region | null>();          // agent house -> intended target (orderMode "intent")
     private metrics = new Map<string, Record<string, number>>(); // agent house -> counters
-    private reachCache: { key: string; byHouse: Map<House, { flags: Uint8Array; units: Float32Array }> } | null = null;
+    private reachCache: { key: string; byHouse: Map<House, Uint8Array> } | null = null;
     private snapTurn = -1;                                        // action phase whose orders are snapshotted
     private snap = new Map<string, { supports: Region[]; marches: Set<Region> }>();
     private fights = new Set<string>();                           // regions attacked in the snapshotted action phase
@@ -529,21 +529,21 @@ export class AgotEnv {
     }
 
     /**
-     * Where each house's armies could march right now (ship transport included), and how many
-     * units could get there. Recomputed only when the game log grows (units only move with a log entry).
+     * Where each house's armies could march right now (ship transport included).
+     * Recomputed only when the game log grows (units only move with a log entry).
      */
-    private reach(): Map<House, { flags: Uint8Array; units: Float32Array }> {
+    private reach(): Map<House, Uint8Array> {
         const ingame = this.entireGame.ingameGameState!;
         const key = `${ingame.game.turn}:${ingame.gameLogManager.logs.length}`;
         if (this.reachCache && this.reachCache.key === key) return this.reachCache.byHouse;
         const world = ingame.world, L = this.layout;
-        const byHouse = new Map<House, { flags: Uint8Array; units: Float32Array }>();
-        for (const h of ingame.game.houses.values) byHouse.set(h, { flags: new Uint8Array(L.R), units: new Float32Array(L.R) });
+        const byHouse = new Map<House, Uint8Array>();
+        for (const h of ingame.game.houses.values) byHouse.set(h, new Uint8Array(L.R));
         for (const r of world.regions.values) {
             if (r.units.size === 0) continue;
             const owner = r.units.values[0].allegiance;
-            const entry = byHouse.get(owner);
-            if (!entry) continue;
+            const flags = byHouse.get(owner);
+            if (!flags) continue;
             for (const army of _.values(_.groupBy(r.units.values, (u) => u.type.walksOn))) {
                 let targets: Region[] = [];
                 try {
@@ -551,11 +551,7 @@ export class AgotEnv {
                 } catch {
                     continue;
                 }
-                for (const t of targets) {
-                    const i = L.regionIndex.get(t.id)!;
-                    entry.flags[i] = 1;
-                    entry.units[i] += army.length;
-                }
+                for (const t of targets) flags[L.regionIndex.get(t.id)!] = 1;
             }
         }
         this.reachCache = { key, byHouse };
@@ -669,15 +665,7 @@ export class AgotEnv {
             if (targets.has(r)) obs[o + RF.MARCH_TARGET] = 1;
             if (combat && r === combat.attackingRegion) obs[o + RF.COMBAT_ATTACK] = 1;
             if (combat && r === combat.defendingRegion) obs[o + RF.COMBAT_DEFEND] = 1;
-            let enemyMost = 0;
-            for (const [h, e] of reach.entries()) {
-                if (!e.flags[i]) continue;
-                const s = this.slotOf(me, h);
-                obs[o + RF.REACH + s] = 1;
-                if (s === 0) obs[o + RF.REACH_MINE] = e.units[i] / 8;
-                else enemyMost = Math.max(enemyMost, e.units[i]);
-            }
-            obs[o + RF.REACH_ENEMY] = enemyMost / 8;
+            for (const [h, flags] of reach.entries()) if (flags[i]) obs[o + RF.REACH + this.slotOf(me, h)] = 1;
             if (intent === r) obs[o + RF.INTENT] = 1;
         }
 

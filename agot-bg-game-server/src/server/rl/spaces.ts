@@ -68,11 +68,9 @@ export const RF = {
     COMBAT_ATTACK: 44,  // attacking region of the current combat
     COMBAT_DEFEND: 45,  // defending region of the current combat
     REACH: 46,          // 6 slots: some army of that house could march here now (incl. ship transport)
-    REACH_MINE: 52,     // my units that could march here / 8
-    REACH_ENEMY: 53,    // the most units any single rival could march here / 8
-    INTENT: 54,         // my intended target this round (orderMode "intent")
+    INTENT: 52,         // my intended target this round (orderMode "intent")
 };
-export const F = 55;
+export const F = 53;
 
 // Global feature offsets (G).
 export const GF = {

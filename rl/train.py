@@ -121,8 +121,9 @@ class Config:
     order_mode: str = "fixed"         # "fixed" (alphabetical), "choose" (network picks the next region), "intent" (target first)
     gate_min_win: float = -1.0        # ladder: override every rung's required win rate (-1 = the rung's own, see LADDER_RUNGS)
     gate_patience: int = 3            # the promotion test must pass this many updates in a row
-    snapshot_every: int = 20          # updates between frozen copies of the policy (opponents on snap:k rungs)
-    snapshot_pool: int = 8            # how many recent copies to sample opponents from
+    snapshot_every: int = 5           # updates between frozen copies of the policy (opponents on snap:k rungs)
+    snapshot_pool: int = 4            # opponents come from the last this-many copies (~5 min back with the defaults)
+    snapshot_save_every: int = 20     # also keep every n-th update's copy on disk (<run>/snapshots/)
 
 
 def build_env(cfg: Config, stage: Stage, seed: int, mid: float = 0.0) -> VecEnv:
@@ -251,13 +252,17 @@ def main() -> None:
     snap_pool: list[tuple[int, torch.nn.Module]] = []
     (run / "snapshots").mkdir(exist_ok=True)
 
-    def add_snapshot() -> None:
+    def add_snapshot(fresh: bool = False) -> None:
+        """Freeze a copy of the current policy into the opponent pool (fresh: drop the older copies)."""
         m = build_policy(arch).to(device).eval()
         m.load_state_dict(model.state_dict())
         m.requires_grad_(False)
+        if fresh:
+            snap_pool.clear()
         snap_pool.append((update, m))
         del snap_pool[:-cfg.snapshot_pool]
-        torch.save({"model": model.state_dict(), "arch": arch, "update": update}, run / "snapshots" / f"u{update:05d}.pt")
+        if update % cfg.snapshot_save_every == 0:
+            torch.save({"model": model.state_dict(), "arch": arch, "update": update}, run / "snapshots" / f"u{update:05d}.pt")
 
     # Per env: which frozen model plays each snapshot seat in its current game.
     seat_snap: list[dict[str, torch.nn.Module]] = [{} for _ in range(env.n)]
@@ -304,7 +309,11 @@ def main() -> None:
         # ---------------- collect
         model.eval()
         t0 = time.time()
-        for _ in range(cfg.rollout_steps):
+        # Collect until the learner made about rollout_steps x envs decisions: on snap:k rungs
+        # the frozen seats' decisions don't count, so a rollout takes more env steps there.
+        target, learner_n, steps = cfg.rollout_steps * env.n, 0, 0
+        while learner_n < target and steps < 4 * cfg.rollout_steps:
+            steps += 1
             with torch.inference_mode():
                 obs_t = torch.from_numpy(batch.obs).to(device)
                 mask_t = torch.from_numpy(batch.masks).to(device)
@@ -329,6 +338,7 @@ def main() -> None:
             obs16 = batch.obs.astype(np.float16)
             for i in range(env.n):
                 if batch.houses[i] not in seat_snap[i]:  # learner decision
+                    learner_n += 1
                     store.add_decision(i, batch.houses[i], obs16[i], batch.masks[i], int(a_np[i]), float(lp_np[i]), float(v_np[i]))
             batch = env.step(a_np)
             decisions_total += env.n
@@ -366,8 +376,9 @@ def main() -> None:
         stats = collections.defaultdict(list)
         for _ in range(cfg.epochs):
             perm = torch.randperm(n, device=device)
-            for s in range(0, n, cfg.minibatch):
-                idx = perm[s:s + cfg.minibatch]
+            # Near-equal minibatches of about cfg.minibatch (no tiny leftover: a 1-sample
+            # minibatch has no advantage std and its NaN loss was skipped).
+            for idx in torch.tensor_split(perm, max(1, round(n / cfg.minibatch))):
                 with torch.autocast(device.type, dtype=amp_dtype, enabled=use_amp):
                     logits, values = model(tensors["obs"][idx].float())
                 logits, values = logits.float(), values.float()
@@ -401,7 +412,7 @@ def main() -> None:
         castles = {opp: round(float(np.mean([r[2] for r in d if len(r) > 2])), 2) for opp, d in results.items() if any(len(r) > 2 for r in d)}
         rank = {opp: round(float(np.mean([r[3] for r in d if len(r) > 3])), 2) for opp, d in results.items() if any(len(r) > 3 for r in d)}
         entry = {"update": update, "stage": stage.name, "hours": round((time.time() - t_start) / 3600, 3),
-                 "decisions": decisions_total, "batch": n, "dps": round(cfg.rollout_steps * env.n / collect_s),
+                 "decisions": decisions_total, "batch": n, "dps": round(steps * env.n / collect_s),
                  "collect_s": round(collect_s, 1), "update_s": round(update_s, 1),
                  **{k: round(float(np.mean(v)), 4) for k, v in stats.items()},
                  "win": {opp: f"{k}/{m}" for opp, (k, m) in win.items()}, "castles": castles, "rank": rank,
@@ -446,6 +457,8 @@ def main() -> None:
                 store = RolloutStore(cfg.gamma, cfg.lam)
                 results = collections.defaultdict(lambda: collections.deque(maxlen=STAGES[stage_i].gate_episodes))
                 batch = env.reset()
+                if any(p.snapshots for p in STAGES[stage_i].procs) and not any(p.snapshots for p in stage.procs):
+                    add_snapshot(fresh=True)  # first past-self rung: opponents start as the current policy
                 seat_snap = [{} for _ in range(env.n)]
                 for i in range(env.n):
                     assign_snapshots(i)

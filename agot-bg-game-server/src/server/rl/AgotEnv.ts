@@ -98,6 +98,7 @@ export interface EpisodeInfo {
     castles: Record<string, number>;
     rewardParts: RewardParts; // summed over the game, averaged over agent seats
     metrics: Record<string, number>; // play-quality counters (see METRIC_KEYS), summed over the game, averaged over agent seats
+    metricsByHouse: Record<string, Record<string, number>>; // the same per agent seat (house id)
 }
 
 /**
@@ -248,6 +249,11 @@ export class AgotEnv {
         const e = this.events;
         this.events = [];
         return e;
+    }
+
+    /** Houses of the agent seats in seat order (seat 0 first), for the current game. */
+    get agentHouseList(): string[] {
+        return this.agentHouses;
     }
 
     get actingHouse(): string | null {
@@ -464,7 +470,8 @@ export class AgotEnv {
         }
         const metrics: Record<string, number> = Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]));
         for (const m of this.metrics.values()) for (const k of METRIC_KEYS) metrics[k] += m[k] / n;
-        this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles, rewardParts, metrics };
+        this.lastEpisode = { winner, turn: ingame?.game.turn ?? 0, agentHouses: [...this.agentHouses], truncated, decisions: this.decisions, castles, rewardParts, metrics,
+            metricsByHouse: Object.fromEntries([...this.metrics.entries()].map(([h, m]) => [h, { ...m }])) };
         if (this.cfg.exportDir && ingame) this.exportGame(this.lastEpisode);
         this.builder = null;
         this.actingUser = null;

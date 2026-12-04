@@ -24,8 +24,9 @@ if [[ "$ARMSET" == exp1 ]]; then
   )
   ORDER=(a-control b-ladder c-ladder-mid)
 else
-  # v2 network (cards, stars, reach, border attention, context heads) with arm B's recipe;
-  # the arms differ only in how orders are placed.
+  # v2 network (cards, stars, reach, border attention, context heads), arm B's recipe
+  # (ladder + rank reward) on the 8-rung ladder (stricter promotion, two past-self
+  # rungs at the top); the arms differ only in how orders are placed.
   ARMS=(
     [b1-fixed]="--curriculum ladder --rank-reward 1 --order-mode fixed"
     [b2-choose]="--curriculum ladder --rank-reward 1 --order-mode choose"
@@ -42,7 +43,7 @@ for arm in "${ORDER[@]}"; do
 done
 
 for arm in "${ORDER[@]}"; do
-  for ev in "allsmart" "pool" "allsmart --greedy"; do
+  for ev in "allsmart" "pool" "allsmart --greedy" "allsimple"; do
     echo "== $(date +%H:%M) eval $arm vs $ev"
     timeout 2400 .venv/bin/python evaluate.py "runs/$NAME/$arm/latest.pt" --opponents $ev --games 288 \
       --procs 12 --envs 8 --device cpu --agent-house rotate --json >> "runs/$NAME/eval-$arm.txt" 2>&1

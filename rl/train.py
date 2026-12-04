@@ -14,6 +14,7 @@ import argparse
 import collections
 import json
 import math
+import random
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -34,6 +35,7 @@ class Stage:
     gate_opponents: str | None = None  # lineup whose 1-agent results gate promotion
     gate_win_rate: float = 1.0
     gate_max_rank: float | None = None # if set, promote on mean final rank <= this instead of win rate
+    gate_min_win: float = 0.0          # with gate_max_rank: also require this win rate
     gate_episodes: int = 200
     shaping: float = 0.1               # castle-count reward shaping in this stage
 
@@ -56,16 +58,29 @@ STAGES = [
           gate_opponents="allsmart", gate_win_rate=1.01, shaping=0.0),  # final stage: no promotion
 ]
 
-# Opponent ladder: rung k = one agent seat vs k pool bots + (5 - k) SimpleBots
-# ("mix:k"). Most data at the current rung, some at the previous one (against
-# forgetting), one self-play process. Promotion when the agent's mean final
-# rank there is clearly better than a fair share (an equal player averages ~3.1
-# with ties): the agent stays where its choices decide the result.
+# Opponent ladder. Rung = (lineup, win rate required before promotion). Rungs
+# 0-5 are "mix:k" = one agent seat vs k pool bots + (5 - k) SimpleBots; rungs
+# 6-7 are "snap:k" = one agent seat vs k frozen past versions of itself + (5 - k)
+# pool bots. Each stage: most data at the current rung, some at the previous one
+# (against forgetting), one all-agent self-play process. Promotion needs, over
+# the last 200 games at the rung, a mean final rank clearly better than a fair
+# share (an equal player averages ~3.1 with ties) AND the rung's win rate (chance
+# is 1/6), both holding for --gate-patience updates in a row. The bar is highest
+# against SimpleBots, where winning outright should be easy. Last rung: no promotion.
+LADDER_RUNGS = [("mix:0", 0.5), ("mix:1", 0.4), ("mix:2", 0.3), ("mix:3", 0.25), ("mix:4", 0.25), ("mix:5", 0.25),
+                ("snap:2", 0.25), ("snap:4", None)]
+
+
+def rung_spec(label: str, count: int) -> ProcSpec:
+    if label.startswith("snap:"):
+        return ProcSpec(count, agents=1, snapshots=int(label[5:]), opponents="pool")
+    return ProcSpec(count, agents=1, opponents=label)
+
+
 LADDER = [
-    Stage(f"L{k}-mix{k}", [ProcSpec(1, agents=6), ProcSpec(2, agents=1, opponents=f"mix:{max(0, k - 1)}"),
-                           ProcSpec(9, agents=1, opponents=f"mix:{k}")],
-          gate_opponents=f"mix:{k}", gate_max_rank=2.75 if k < 5 else 0.0)  # last rung: no promotion
-    for k in range(6)
+    Stage(f"L{k}-{label.replace(':', '')}", [ProcSpec(1, agents=6), rung_spec(LADDER_RUNGS[max(0, k - 1)][0], 2), rung_spec(label, 9)],
+          gate_opponents=label, gate_max_rank=2.75 if min_win is not None else 0.0, gate_min_win=min_win or 0.0)
+    for k, (label, min_win) in enumerate(LADDER_RUNGS)
 ]
 CURRICULA = {"default": STAGES, "ladder": LADDER}
 
@@ -104,12 +119,14 @@ class Config:
     anneal_start: float = 0.3         # fraction of the run where mid shaping starts shrinking ...
     anneal_end: float = 0.8           # ... and where it reaches 0
     order_mode: str = "fixed"         # "fixed" (alphabetical), "choose" (network picks the next region), "intent" (target first)
-    gate_min_win: float = 0.0         # ladder: also require this win rate on the rung before promotion (e.g. 0.25 = 1.5x chance)
-    gate_patience: int = 1            # ladder: the promotion test must pass this many updates in a row
+    gate_min_win: float = -1.0        # ladder: override every rung's required win rate (-1 = the rung's own, see LADDER_RUNGS)
+    gate_patience: int = 3            # the promotion test must pass this many updates in a row
+    snapshot_every: int = 20          # updates between frozen copies of the policy (opponents on snap:k rungs)
+    snapshot_pool: int = 8            # how many recent copies to sample opponents from
 
 
 def build_env(cfg: Config, stage: Stage, seed: int, mid: float = 0.0) -> VecEnv:
-    specs = [ProcSpec(p.count, envs=cfg.envs_per_proc, agents=p.agents, opponents=p.opponents, shaping=stage.shaping,
+    specs = [ProcSpec(p.count, envs=cfg.envs_per_proc, agents=p.agents, snapshots=p.snapshots, opponents=p.opponents, shaping=stage.shaping,
                       rank_reward=cfg.rank_reward, mid_shaping=mid, order_mode=cfg.order_mode)
              for p in stage.procs]
     return VecEnv(specs=specs, seed=seed)
@@ -175,7 +192,8 @@ def gate_check(stage: Stage, cfg: Config, k: int, m: int, mean_rank: float | Non
     """Whether the agent's last games vs the stage's gate lineup pass the promotion test (one update)."""
     if stage.gate_max_rank is not None:
         rank_ok = mean_rank is not None and mean_rank <= stage.gate_max_rank
-        win_ok = m > 0 and k / m >= cfg.gate_min_win
+        min_win = stage.gate_min_win if cfg.gate_min_win < 0 else cfg.gate_min_win
+        win_ok = m > 0 and k / m >= min_win
         why = f"mean rank {mean_rank} and {k}/{m} wins over {m} games vs {stage.gate_opponents}"
         return m >= stage.gate_episodes and rank_ok and win_ok, why
     return m >= stage.gate_episodes and wilson_lower(k, m) >= stage.gate_win_rate, f"{k}/{m} wins vs {stage.gate_opponents}"
@@ -227,9 +245,33 @@ def main() -> None:
     t_start = time.time()
     decisions_total = 0
 
+    # Frozen past versions of the policy: opponents in snapshot seats (snap:k rungs).
+    snap_pool: list[tuple[int, torch.nn.Module]] = []
+    (run / "snapshots").mkdir(exist_ok=True)
+
+    def add_snapshot() -> None:
+        m = build_policy(arch).to(device).eval()
+        m.load_state_dict(model.state_dict())
+        m.requires_grad_(False)
+        snap_pool.append((update, m))
+        del snap_pool[:-cfg.snapshot_pool]
+        torch.save({"model": model.state_dict(), "arch": arch, "update": update}, run / "snapshots" / f"u{update:05d}.pt")
+
+    # Per env: which frozen model plays each snapshot seat in its current game.
+    seat_snap: list[dict[str, torch.nn.Module]] = [{} for _ in range(env.n)]
+
+    def assign_snapshots(i: int) -> None:
+        spec = env.env_spec[i]
+        houses = batch.agent_houses[i]
+        seat_snap[i] = {h: random.choice(snap_pool)[1] for h in houses[spec.agents:]} if spec.snapshots else {}
+
     def save(tag: str) -> None:
         torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "update": update, "stage": stage_i,
                     "arch": arch}, run / f"{tag}.pt")
+
+    add_snapshot()
+    for i in range(env.n):
+        assign_snapshots(i)
 
     deadline = t_start + cfg.total_hours * 3600
     if cfg.stop_at:
@@ -270,27 +312,44 @@ def main() -> None:
                 dist = torch.distributions.Categorical(logits=masked_logits(logits, mask_t))
                 actions = dist.sample()
                 logps = dist.log_prob(actions)
+                # Snapshot seats: the frozen model of that seat decides instead (grouped per model).
+                groups: dict[int, tuple[torch.nn.Module, list[int]]] = {}
+                for i in range(env.n):
+                    snap = seat_snap[i].get(batch.houses[i])
+                    if snap is not None:
+                        groups.setdefault(id(snap), (snap, []))[1].append(i)
+                for snap, idx in groups.values():
+                    ix = torch.tensor(idx, device=device)
+                    with torch.autocast(device.type, dtype=amp_dtype, enabled=use_amp):
+                        sl, _ = snap(obs_t[ix])
+                    actions[ix] = torch.distributions.Categorical(logits=masked_logits(sl.float(), mask_t[ix])).sample()
             a_np, lp_np, v_np = actions.cpu().numpy(), logps.cpu().numpy(), values.float().cpu().numpy()
             obs16 = batch.obs.astype(np.float16)
             for i in range(env.n):
-                store.add_decision(i, batch.houses[i], obs16[i], batch.masks[i], int(a_np[i]), float(lp_np[i]), float(v_np[i]))
+                if batch.houses[i] not in seat_snap[i]:  # learner decision
+                    store.add_decision(i, batch.houses[i], obs16[i], batch.masks[i], int(a_np[i]), float(lp_np[i]), float(v_np[i]))
             batch = env.step(a_np)
             decisions_total += env.n
             for i in range(env.n):
                 store.apply_events(i, batch.events[i])
                 ep = batch.episodes[i]
                 spec = env.env_spec[i]
+                if ep:
+                    assign_snapshots(i)  # the env already started its next game
                 if ep and spec.agents == 1 and not ep["truncated"]:
-                    me = ep["agentHouses"][0]
+                    me = ep["agentHouses"][0]  # seat 0 = the learner
                     c = ep.get("castles") or {}
                     mine = c.get(me, 0)
                     rank = 1 + sum(1 for h, v in c.items() if h != me and v > mine)
-                    results[spec.opponents].append((ep["winner"] in ep["agentHouses"], me, mine, rank))
-                    history[spec.opponents].append({"won": ep["winner"] in ep["agentHouses"], "house": me, "castles": mine,
-                                                    "rank": rank, "turn": ep["turn"], "m": ep.get("metrics") or {}})
-                    if ep.get("rewardParts"):
+                    won = ep["winner"] == me
+                    mm = (ep.get("metricsByHouse") or {}).get(me) or ep.get("metrics") or {}
+                    results[spec.label].append((won, me, mine, rank))
+                    history[spec.label].append({"won": won, "house": me, "castles": mine, "rank": rank, "turn": ep["turn"], "m": mm})
+                    if ep.get("rewardParts") and not spec.snapshots:
                         parts_acc.append(ep["rewardParts"])
-                if ep and not ep["truncated"] and ep.get("metrics"):
+                    if mm:
+                        metrics_acc.append(mm)
+                elif ep and not ep["truncated"] and ep.get("metrics"):
                     metrics_acc.append(ep["metrics"])
         collect_s = time.time() - t0
 
@@ -349,6 +408,7 @@ def main() -> None:
         parts_acc = []
         entry["play"] = play_quality(metrics_acc)
         entry["gate"] = stage.gate_opponents
+        entry["snapshots"] = [u for u, _ in snap_pool]
         entry["games"] = {opp: game_summary(list(d)) for opp, d in history.items()}
         metrics_acc = []
         log.write(json.dumps(entry) + "\n"); log.flush()
@@ -356,6 +416,8 @@ def main() -> None:
             print(json.dumps(entry), flush=True)
         if update % cfg.checkpoint_every == 0:
             save("latest")
+        if update % cfg.snapshot_every == 0:
+            add_snapshot()
         if time.time() - last_snapshot >= cfg.snapshot_minutes * 60:
             save(f"snap-{time.strftime('%H%M')}-u{update:05d}")
             last_snapshot = time.time()
@@ -382,6 +444,9 @@ def main() -> None:
                 store = RolloutStore(cfg.gamma, cfg.lam)
                 results = collections.defaultdict(lambda: collections.deque(maxlen=STAGES[stage_i].gate_episodes))
                 batch = env.reset()
+                seat_snap = [{} for _ in range(env.n)]
+                for i in range(env.n):
+                    assign_snapshots(i)
 
     save("latest")
     env.close()

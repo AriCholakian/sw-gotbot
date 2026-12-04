@@ -83,9 +83,10 @@ details>summary{cursor:pointer;font-size:14px;font-weight:600;margin-bottom:8px}
 const PALETTE = ['#2f6fdf', '#e0592a', '#16a34a', '#a855f7', '#d4a017', '#0ea5b7', '#db2777', '#64748b'];
 const S = {runs: {}, list: [], selected: null, seen: new Set(), colors: {}, now: 0};
 const $ = (id) => document.getElementById(id);
-const OPP_ORDER = ['allrandom', 'allsimple', 'mix:0', 'mix:1', 'mix:2', 'mix:3', 'mix:4', 'mix:5', 'pool', 'allsmart'];
+const OPP_ORDER = ['allrandom', 'allsimple', 'mix:0', 'mix:1', 'mix:2', 'mix:3', 'mix:4', 'mix:5', 'snap:2', 'snap:4', 'pool', 'allsmart'];
 const OPP_NAME = {allrandom: '5 RandomBots', allsimple: '5 SimpleBots', pool: 'SmartBot pool', allsmart: '5 SmartBots'};
-const oppName = (o) => OPP_NAME[o] || (o.startsWith('mix:') ? `${o.slice(4)} pool + ${5 - +o.slice(4)} SimpleBots` : o);
+const oppName = (o) => OPP_NAME[o] || (o.startsWith('mix:') ? `${o.slice(4)} pool + ${5 - +o.slice(4)} SimpleBots`
+  : o.startsWith('snap:') ? `${o.slice(5)} past selves + ${5 - +o.slice(5)} pool` : o);
 
 function ago(t) { const s = Math.max(0, S.now - t); return s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`; }
 
@@ -273,7 +274,7 @@ function render() {
 
 const HOUSES = ['baratheon', 'greyjoy', 'lannister', 'martell', 'stark', 'tyrell'];
 const RANK_COLORS = ['#15803d', '#4ea86a', '#94c9a3', '#e3b7a5', '#d9784f', '#b9381b'];
-const stageGate = (e) => e.gate || (/mix(\d)/.exec(e.stage || '') ? `mix:${/mix(\d)/.exec(e.stage)[1]}` : null);
+const stageGate = (e) => e.gate || (/mix(\d)/.exec(e.stage || '') ? `mix:${/mix(\d)/.exec(e.stage)[1]}` : null);  // older logs have no gate
 function gameOpp(e) { const v = $('gamesopp').value; return v === 'current' ? stageGate(e) : v; }
 const gstat = (get) => (e) => { const g = e.games?.[gameOpp(e)]; if (!g || g.n < 20) return undefined; const v = get(g); return v == null ? null : v; };
 const pct = (v) => v.toFixed(0) + '%';

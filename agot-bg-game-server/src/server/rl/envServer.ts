@@ -121,6 +121,7 @@ function sendState(header: object): void {
         ...header,
         houses: envs.map((e) => e.actingHouse),
         kinds: envs.map((e) => e.kind),
+        agentHouses: envs.map((e) => e.agentHouseList), // seat order: seat 0 first
         episodes,
         prevEncodeMs: timing.encodeMs,
     })));

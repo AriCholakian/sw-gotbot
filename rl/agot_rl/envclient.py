@@ -27,6 +27,7 @@ class Batch:
     kinds: list            # decision kind per env
     events: list           # per env: list of {house, reward, done}
     episodes: list         # per env: finished-episode summary or None
+    agent_houses: list     # per env: houses of the env's agent seats, seat order (seat 0 first)
 
 
 class EnvProcess:
@@ -73,7 +74,8 @@ class EnvProcess:
         header = json.loads(self._read())
         obs = np.frombuffer(self._read(), dtype=np.float32).reshape(self.n, self.obs_dim)
         masks = np.frombuffer(self._read(), dtype=np.uint8).reshape(self.n, self.act_dim).astype(bool)
-        return Batch(obs, masks, header["houses"], header["kinds"], header["events"], header["episodes"])
+        return Batch(obs, masks, header["houses"], header["kinds"], header["events"], header["episodes"],
+                     header.get("agentHouses") or [[] for _ in range(self.n)])
 
     def set_config(self, **cfg) -> dict:
         return self._request({"cmd": "config", **cfg})
@@ -88,10 +90,16 @@ class EnvProcess:
 
 @dataclass
 class ProcSpec:
-    """A group of identical env processes."""
+    """A group of identical env processes.
+
+    agents seats are played by the learner (its decisions are trained on);
+    snapshots more seats are played by frozen past versions of it (decisions
+    not trained on); the rest come from the opponents lineup.
+    """
     count: int
     envs: int = 24
     agents: int = 6
+    snapshots: int = 0
     opponents: str = "pool"
     shaping: float = 0.1
     rank_reward: float = 0.0
@@ -99,6 +107,14 @@ class ProcSpec:
     agent_house: str = ""   # "", "rotate" or a house id (first agent seat)
     export_dir: str = ""    # save finished games for the web UI
     order_mode: str = "fixed"  # "fixed" | "choose" | "intent" (see AgotEnv.ts OrderMode)
+
+    @property
+    def label(self) -> str:
+        """Lineup name for statistics: the bot lineup, or snap:k for k past-self seats plus pool bots."""
+        if self.snapshots:
+            assert self.opponents == "pool", "snapshot seats are only combined with pool bots"
+            return f"snap:{self.snapshots}"
+        return self.opponents
 
 
 class VecEnv:
@@ -112,7 +128,7 @@ class VecEnv:
         for spec in specs:
             for _ in range(spec.count):
                 i = len(self.procs)
-                self.procs.append(EnvProcess(envs=spec.envs, agents=spec.agents, opponents=spec.opponents,
+                self.procs.append(EnvProcess(envs=spec.envs, agents=spec.agents + spec.snapshots, opponents=spec.opponents,
                                              seed=seed + 1000 * i, shaping=spec.shaping,
                                              rank_reward=spec.rank_reward, mid_shaping=spec.mid_shaping,
                                              agent_house=spec.agent_house, export_dir=spec.export_dir,
@@ -133,6 +149,7 @@ class VecEnv:
             sum((b.kinds for b in parts), []),
             sum((b.events for b in parts), []),
             sum((b.episodes for b in parts), []),
+            sum((b.agent_houses for b in parts), []),
         )
 
     def reset(self) -> Batch:
